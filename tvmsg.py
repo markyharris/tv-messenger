@@ -45,7 +45,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -585,7 +585,8 @@ DISPLAY_HTML = """<!DOCTYPE html>
   #from{font-size:3.4vw;color:#ffb02e;margin-bottom:2.5vh;
     text-shadow:0 2px 10px rgba(0,0,0,.55)}
   #text{flex:1;min-height:0;overflow:hidden;display:flex;
-    align-items:center;font-weight:bold;line-height:1.25;
+    align-items:center}
+  #textIn{width:100%;font-weight:bold;line-height:1.25;
     text-shadow:0 2px 12px rgba(0,0,0,.55)}
   #when{font-size:2.2vw;color:#999;margin-top:2.5vh}
 </style></head>
@@ -598,20 +599,31 @@ DISPLAY_HTML = """<!DOCTYPE html>
   </div>
   <div id="msg">
     <div id="from"></div>
-    <div id="text"></div>
+    <div id="text"><div id="textIn"></div></div>
     <div id="when"></div>
   </div>
   <audio id="chimeEl" preload="auto"></audio>
 <script>
 var CHIME_ON = {{ 'true' if chime else 'false' }};
-var lastReceived = "", lastChimeNonce = 0, lastBg = "";
-function fitText(el){
+var lastReceived = "", lastChimeNonce = 0, lastBg = "", wasShowing = false;
+function fitText(){
+  // Measure the inner block against the outer box. (Measuring the
+  // flex container itself was the v0.4.0 bug: its scroll size lies
+  // with a centered item, and the shrink loop bottomed out, leaving
+  // tiny text.) Skip when the box has no real dimensions yet -
+  // layout not settled - rather than trusting a zero reading.
+  var box = document.getElementById('text'),
+      el = document.getElementById('textIn');
+  if(!box.clientHeight || !box.clientWidth) return;
   var size = 12; el.style.fontSize = size + "vw";
-  while(size > 1.2 && (el.scrollHeight > el.clientHeight ||
-                       el.scrollWidth > el.clientWidth)){
+  while(size > 1.2 && (el.scrollHeight > box.clientHeight ||
+                       el.scrollWidth > box.clientWidth)){
     size -= 0.5; el.style.fontSize = size + "vw";
   }
 }
+window.addEventListener('resize', function(){
+  if(wasShowing) requestAnimationFrame(fitText);
+});
 function playSrc(src){
   var a = document.getElementById('chimeEl');
   try{
@@ -645,11 +657,13 @@ function poll(){
               '&n=' + s.chime_nonce);
     }
     if(s.showing){
+      var needFit = !wasShowing; wasShowing = true;
       msg.style.display = 'flex'; idle.style.display = 'none';
       document.getElementById('from').textContent =
         'Message from ' + s.sender;
-      var t = document.getElementById('text');
-      if(t.textContent !== s.text){ t.textContent = s.text; fitText(t); }
+      var t = document.getElementById('textIn');
+      if(t.textContent !== s.text){ t.textContent = s.text; needFit = true; }
+      if(needFit) requestAnimationFrame(fitText);
       document.getElementById('when').textContent = 'Received ' + s.received;
       if(lastReceived !== s.received + s.text){
         lastReceived = s.received + s.text;
@@ -657,6 +671,7 @@ function poll(){
                              encodeURIComponent(lastReceived));
       }
     } else {
+      wasShowing = false;
       msg.style.display = 'none'; idle.style.display = 'flex';
     }
   }).catch(function(){});

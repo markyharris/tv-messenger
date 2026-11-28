@@ -268,3 +268,14 @@ fixes, now in v0.1.2:**
   her own TV). Topic names live outside this repo. ntfy has an
   official iOS app, so her phone platform does not matter; iOS pushes
   relay via ntfy.sh/APNs, which is another reason to stay on ntfy.sh.
+- **Tiny-text bug + fix (v0.4.1, Nov 28, 2026):** a short message
+  rendered at the minimum font size. Cause: the shrink-to-fit loop
+  measured the #text flex container itself; with a centered flex
+  item its reported scroll size does not shrink reliably, so the
+  loop bottomed out at the floor (earlier messages escaped on
+  layout timing). Fix: the text now lives in an inner block
+  (#textIn) measured against the outer box, fitting runs on the
+  next animation frame after the screen flips (never on unsettled
+  layout), a zero-dimension reading skips the fit instead of
+  trusting it, and every showing start re-fits, not just text
+  changes. Bench verdict pending (short + long message).
