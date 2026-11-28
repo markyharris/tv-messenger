@@ -1,0 +1,1 @@
+{"chime":true,"default_sender":"Mark","hold_minutes":3.0,"home_phys":"1.0.0.0","ntfy_server":"https://ntfy.sh","ntfy_topic":"","pi_phys":"2.0.0.0","repeat_gap_minutes":10.0,"repeats":2,"return_to_standby":true,"tv_warmup_seconds":4,"wake_tv":true}

@@ -1,0 +1,165 @@
+# TV Messenger — Spec v1
+
+Started: Nov 27, 2026. Status: spec approved by Mark; bench build next.
+Working name "TV Messenger" — rename freely; repo to be `markyharris/tv-messenger`
+(Mark creates the GitHub repo; Buster cannot).
+
+## Purpose
+
+Brenda (Mark's mom, Peoria) often doesn't see texts on her phone and rarely
+replies. This device puts Mark's messages on her TV screen, big, with a chime,
+with **zero action required from her** and **zero monthly fee**. Her Roku
+Streaming Stick setup stays exactly as it is.
+
+## Design decision: input takeover, NOT overlay
+
+A true overlay (drawing text on top of the Roku's live picture, JubileeTV-style)
+was ruled out for a DIY build:
+
+- The Roku's output to Netflix etc. is HDCP-encrypted HDMI; a downstream box
+  cannot read the pixels to composite over them. JubileeTV does it with
+  licensed repeater silicon.
+- Real-time HDMI compositing needs FPGA-class hardware (the one open project,
+  NeTV2, is a 2019 developer board, 1080p max, hard overlays only).
+- A Pi has no HDMI input; capture-dongle workarounds add lag and lose quality.
+
+Instead: the Pi lives on a **second HDMI input**. On a message it uses
+**HDMI-CEC** to switch the TV to its own input, shows the message full-screen,
+then switches back to the Roku input. Roku is never unplugged, reconfigured,
+or relearned by Brenda.
+
+Known compromise (accepted): during the hold time she is not seeing her show,
+and the Roku keeps playing underneath, so she misses that chunk. Mitigations:
+short default hold, optional repeats, chime so she looks up promptly.
+
+## Hardware (bench unit — all already on hand)
+
+- Raspberry Pi 3 Model B (boxed, element14 — Controllers drawer, Flagstaff
+  inventory) + 32 GB microSD + 5 V / 2.5 A supply + HDMI cable.
+- Deploy unit: same recipe per TV. No purchases needed for the bench build.
+- Power from a wall adapter, always on — never TV USB (ports sleep with the TV).
+
+## Wiring at the TV
+
+- Roku Stick -> TV HDMI 1 (unchanged, exactly as today).
+- TV Messenger Pi -> TV HDMI 2 (any free input).
+- Pi on her home Wi-Fi (same network the logbook frame already uses).
+
+## Behavior
+
+Idle: Pi shows a quiet standby page on its own input only (clock + "No new
+messages" + its admin address). Invisible while she watches Roku.
+
+On message arrival:
+1. Note TV power state and current input.
+2. If TV off and "wake TV" is enabled: CEC power-on.
+3. CEC: make the Pi the active source (TV switches to HDMI 2).
+4. Play a chime through the TV speakers; show the message full-screen:
+   "Message from Mark", the text in auto-fit huge type, time received.
+5. Hold for the configured time (default 3 min).
+6. Optional repeats: re-show after a gap (default: 2 repeats, 10 min apart)
+   unless the message is marked one-shot.
+7. Switch back to the home (Roku) input. If the Pi woke the TV and
+   "return to standby" is enabled, put the TV back to standby.
+
+## Sending paths
+
+1. **Mark's phone:** ntfy app -> private topic (long random topic name is the
+   only secret; stored in device config, never in the repo). Works from
+   anywhere, no Buster involvement.
+2. **Buster:** the every-other-day morning-text routine can also POST the same
+   text to the topic — config flag, default OFF until Mark enables it.
+3. **Admin page:** "Send a test message" box (LAN).
+4. **Local API:** `POST /message {"text": "...", "from": "Mark"}` on the LAN
+   for bench testing.
+
+ntfy.sh public server is free with no account. Privacy note: anyone holding
+the topic name could read/post — acceptable for family messages; self-hosting
+ntfy is a v2 option if Mark wants it.
+
+## Software
+
+- Raspberry Pi OS Lite (Bookworm) — no desktop. Display via `cage` (Wayland
+  kiosk compositor) running Chromium in kiosk mode against the local message
+  page: full HTML/CSS text layout without the desktop's weight. Fallback if
+  Chromium is sluggish on the 3B: a pygame/KMSDRM framebuffer renderer
+  (Pillow-rendered pages, no browser at all).
+- Message service in Python: ntfy long-poll subscriber, local HTTP API,
+  message queue/state, CEC driver.
+- CEC via `cec-utils` (`cec-client`, Pulse-Eight libCEC — the Pi's HDMI CEC
+  is hardware-supported). Key operations: power status poll, power on,
+  active-source broadcast for the Pi's physical address, Set Stream Path to
+  the home input's physical address on return. Physical addresses are config
+  (which HDMI port the Pi and the Roku each occupy).
+- Config file on the device (JSON), edited through the admin page:
+  home input physical address, Pi physical address, hold minutes (slider
+  1–15), repeat count (slider 0–3), repeat gap minutes (slider 1–30),
+  toggles for wake TV / return to standby / chime / Buster morning-text feed,
+  ntfy topic, display name ("Mark").
+
+## Standing build rules (Mark's, applied from the start)
+
+- **Rehoming:** Comitup — move to a new Wi-Fi/owner with no keyboard/monitor.
+- **Update available:** checks its GitHub repo; admin page flags it; the
+  Update now press is the owner's (git pull + restart).
+- **Admin page** at `http://tvmsg.local:8080`, painter-clock v24 pattern:
+  project icon as favicon and beside the title, headed sections with a
+  different accent color each, sliders with live readouts for range values,
+  every action returns to the admin page, reboot via an auto-refreshing page.
+- **Announces its address:** fixed mDNS hostname `tvmsg`; the idle page shows
+  the admin address whenever anyone lands on the Pi's input.
+- **Project Finder:** `/api/status` returns
+  `{"device": "tv-messenger", ...}` and a recognizer is added to
+  `~/workspace/project-finder/project_finder.py` as part of the build.
+
+## Bench plan (Flagstaff first, in order)
+
+1. Flash Pi OS, boot the 3B, Comitup-join Mark's home Wi-Fi.
+2. **CEC feasibility gate** on Mark's TV: `cec-client` scan; power the TV
+   on/off; switch to the Pi input and back to the Roku input from the
+   command line. Everything else is easy if this works; if CEC is dead on
+   the bench TV, try another TV before concluding anything (CEC must be
+   enabled in the TV's settings — Samsung "Anynet+", LG "SimpLink", Sony
+   "BRAVIA Sync", Vizio/TCL "CEC").
+3. Kiosk display page + message service; local API test message.
+4. ntfy end-to-end from Mark's phone.
+5. Full cycle: Roku playing -> message -> takeover -> auto-return.
+6. Admin page, Project Finder recognizer, update checker.
+7. Deploy: Peoria, Brenda's main TV — enable CEC in her TV settings, record
+   TV brand/model and which HDMI port the Roku is on, install, test a
+   message sent from Flagstaff.
+
+## Open questions
+
+- Brenda's main TV brand/model (CEC support and its menu name), and whether
+  it has a free HDMI port.
+- Which HDMI port her Roku Stick is on (needed for the return-home config).
+- Chime loudness / whether read-aloud would help (her hearing) — v2.
+- Is the ntfy public-topic privacy tradeoff OK, or self-host later?
+
+## Bench log
+
+**Nov 27, 2026 — CEC gate PASSED** (Flagstaff test TV, Vizio). Pi 3B,
+hostname and user both `tvmsg`, Pi OS Lite, `cec-utils`. Pi on HDMI 2
+(physical 2.0.0.0, logical 1, "Recorder 1"); Fire TV Stick on HDMI 1
+(physical 1.0.0.0, logical 4) as the home-source stand-in for Brenda's Roku.
+Proven commands, all via `echo '<cmd>' | cec-client -s -d 1`:
+
+- `standby 0` — TV powers off.
+- `on 0` — TV powers on and lands on its home/last input (HDMI 1); it does
+  NOT jump to the Pi. The takeover therefore needs the explicit `as` step.
+- `as` — TV switches to the Pi (HDMI 2).
+- Return home: Set Stream Path to the TV (`tx 10:86:10:00`) was IGNORED by
+  the Vizio, and Inactive Source (`tx 10:9D:20:00`) was also ignored. What
+  works is the **Routing Change broadcast**:
+  `tx 1F:80:20:00:10:00` — opcode 0x80, operands = Pi physical address ->
+  home physical address. The service builds this frame from config
+  (`pi_phys`, `home_phys`); both addresses are per-TV config.
+
+## v2 ideas (not v1)
+
+- Text-to-speech read-aloud of the message (Piper) through the TV speakers.
+- Photo messages (family pictures full-screen).
+- IR blaster fallback if CEC fails on her TV (JubileeTV ships one for this).
+- One Pi per additional TV, same ntfy topic with per-TV subtopics.
+- Self-hosted ntfy on the logbook frame Pi already at her house.
