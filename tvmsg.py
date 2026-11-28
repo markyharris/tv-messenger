@@ -45,7 +45,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -61,6 +61,7 @@ DEFAULTS = {
     "repeats": 2,                # extra showings after the first (0 = once)
     "repeat_gap_minutes": 10.0,  # gap between showings
     "stay_minutes": 30.0,        # stay mode: restore after this long
+    "bg_style": "black",         # key into BG_PRESETS
     "wake_tv": True,             # power the TV on if it is off
     "return_to_standby": True,   # if we woke the TV, put it back to sleep
     "chime": True,               # play the chime when a message appears
@@ -415,6 +416,24 @@ def ntfy_loop():
             backoff = min(backoff * 2, 300)
 
 
+# Screen backgrounds: key -> (admin label, CSS background). Curated
+# dark gradients only - the huge white message text has to stay
+# readable on every one of them.
+BG_PRESETS = {
+    "black": ("Black", "#000"),
+    "midnight": ("Midnight Blue",
+                 "linear-gradient(160deg, #0b1e3a, #16407a)"),
+    "plum": ("Deep Plum", "linear-gradient(160deg, #2a1032, #552266)"),
+    "forest": ("Forest", "linear-gradient(160deg, #0d2b1d, #1a6640)"),
+    "wine": ("Wine", "linear-gradient(160deg, #330d16, #701a2e)"),
+    "slate": ("Slate", "linear-gradient(160deg, #1c2126, #414d59)"),
+}
+
+
+def bg_css():
+    return BG_PRESETS.get(CFG.get("bg_style"), BG_PRESETS["black"])[1]
+
+
 # Chime patterns: (frequency Hz, start s, duration s) at scale 1.0.
 # Brenda is hard of hearing and age-related loss takes the high
 # frequencies first, so the list leads with low, long patterns. The
@@ -553,7 +572,7 @@ DISPLAY_HTML = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>TV Messenger</title>
 <link rel="icon" href="{{ icon }}">
 <style>
-  html,body{margin:0;height:100%;background:#000;color:#fff;
+  html,body{margin:0;height:100%;background:{{ bg }};color:#fff;
     font-family:Verdana,Arial,sans-serif;overflow:hidden}
   #idle{height:100%;display:flex;flex-direction:column;align-items:center;
     justify-content:center;color:#888}
@@ -563,9 +582,11 @@ DISPLAY_HTML = """<!DOCTYPE html>
   #idle .admin{font-size:1.8vw;margin-top:1.5vh;color:#666}
   #msg{height:100%;display:none;flex-direction:column;padding:4vh 5vw;
     box-sizing:border-box}
-  #from{font-size:3.4vw;color:#ffb02e;margin-bottom:2.5vh}
+  #from{font-size:3.4vw;color:#ffb02e;margin-bottom:2.5vh;
+    text-shadow:0 2px 10px rgba(0,0,0,.55)}
   #text{flex:1;min-height:0;overflow:hidden;display:flex;
-    align-items:center;font-weight:bold;line-height:1.25}
+    align-items:center;font-weight:bold;line-height:1.25;
+    text-shadow:0 2px 12px rgba(0,0,0,.55)}
   #when{font-size:2.2vw;color:#999;margin-top:2.5vh}
 </style></head>
 <body>
@@ -583,7 +604,7 @@ DISPLAY_HTML = """<!DOCTYPE html>
   <audio id="chimeEl" preload="auto"></audio>
 <script>
 var CHIME_ON = {{ 'true' if chime else 'false' }};
-var lastReceived = "", lastChimeNonce = 0;
+var lastReceived = "", lastChimeNonce = 0, lastBg = "";
 function fitText(el){
   var size = 12; el.style.fontSize = size + "vw";
   while(size > 1.2 && (el.scrollHeight > el.clientHeight ||
@@ -611,6 +632,10 @@ function poll(){
   fetch('/state').then(function(r){return r.json()}).then(function(s){
     var idle = document.getElementById('idle'),
         msg = document.getElementById('msg');
+    if(s.bg && s.bg !== lastBg){
+      lastBg = s.bg;
+      document.body.style.background = s.bg;
+    }
     if(CHIME_ON && s.chime_nonce && s.chime_nonce !== lastChimeNonce){
       lastChimeNonce = s.chime_nonce;
       var o = s.chime_override || {};
@@ -912,6 +937,30 @@ ADMIN_HTML = """<!DOCTYPE html>
   takes effect after an Update/restart in System below.</p>
 </section>
 
+<section style="--a:#e599f7" id="look">
+  <h2>Look</h2>
+  <form method="post" action="/admin/save">
+    <input type="hidden" name="section" value="look">
+    <label>Screen background (changes on the TV within a couple of
+    seconds)</label>
+    {% for key, spec in bg_presets.items() %}
+    <div class="ladder">
+      <input type="radio" name="bg_style" value="{{ key }}"
+             id="bg_{{ key }}"
+             {% if cfg.bg_style == key %}checked{% endif %}>
+      <span style="display:inline-block;width:26px;height:26px;
+            border-radius:6px;border:1px solid #555;
+            background:{{ spec[1] }}"></span>
+      <label for="bg_{{ key }}">{{ spec[0] }}</label>
+    </div>
+    {% endfor %}
+    <button type="submit">Save look</button>
+  </form>
+  <p class="hint">Emojis in a message (from the phone keyboard) show
+  on the TV in color. The backgrounds are all dark on purpose, so the
+  big white text stays easy to read.</p>
+</section>
+
 <section style="--a:#ff8787" id="system">
   <h2>System</h2>
   <p>Version {{ version }}.
@@ -969,12 +1018,14 @@ def _arg(name):
 @app.route("/")
 def display():
     return render_template_string(DISPLAY_HTML, icon=ICON,
-                                  chime=bool(CFG["chime"]))
+                                  chime=bool(CFG["chime"]), bg=bg_css())
 
 
 @app.route("/state")
 def state():
-    return jsonify(MSG.state())
+    st = MSG.state()
+    st["bg"] = bg_css()
+    return jsonify(st)
 
 
 @app.route("/chime.wav")
@@ -1011,7 +1062,8 @@ def admin():
     return render_template_string(
         ADMIN_HTML, icon=ICON, cfg=CFG, version=VERSION, update=UPDATE,
         scan=SCAN_STATE["rows"], scan_at=SCAN_STATE["at"],
-        methods=RETURN_METHODS, presets=CHIME_PRESETS, st=MSG.state())
+        methods=RETURN_METHODS, presets=CHIME_PRESETS,
+        bg_presets=BG_PRESETS, st=MSG.state())
 
 
 @app.route("/admin/save", methods=["POST"])
@@ -1042,6 +1094,9 @@ def admin_save():
         CFG["wake_home_on_return"] = "wake_home_on_return" in f
         if f.get("return_method") in RETURN_METHOD_KEYS:
             CFG["return_method"] = f["return_method"]
+    elif section == "look":
+        if f.get("bg_style") in BG_PRESETS:
+            CFG["bg_style"] = f["bg_style"]
     elif section == "ntfy":
         CFG["ntfy_topic"] = f.get("ntfy_topic", "").strip()
         CFG["ntfy_server"] = (f.get("ntfy_server", "").strip()

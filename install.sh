@@ -9,7 +9,7 @@ ME="$(whoami)"
 
 echo "== packages =="
 sudo apt update
-sudo apt install -y cec-utils cage chromium python3-venv seatd alsa-utils
+sudo apt install -y cec-utils cage chromium python3-venv seatd alsa-utils fonts-noto-color-emoji
 
 echo "== seatd (cage needs a seat; without it the kiosk crash-loops) =="
 sudo systemctl enable --now seatd

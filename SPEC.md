@@ -253,3 +253,18 @@ fixes, now in v0.1.2:**
   if it never fires on a given TV, stay degrades to always-restore.
   Sandbox dry-run verified all three cycles (takeover/return counts);
   the probe's reply parsing needs a live bench verdict.
+- **Look update (v0.4.0, Nov 28, 2026):** admin Look section picks
+  `bg_style` from six curated dark backgrounds (Black, Midnight Blue,
+  Deep Plum, Forest, Wine, Slate — gradients chosen so the huge white
+  text stays readable; a soft text shadow helps). The choice rides
+  /state, so the kiosk applies it live within a poll cycle, no reload.
+  install.sh adds fonts-noto-color-emoji so emojis sent from a phone
+  render in color in Chromium (Pi OS Lite does not always ship it).
+  Bench check: pick a background and watch the idle screen change;
+  send a message containing an emoji from the phone.
+- **Mom -> Mark direction (no code, Nov 28, 2026):** a second ntfy
+  topic exists for Brenda to send to Mark's phone (he subscribes in
+  his app; the Pi does NOT subscribe, so her messages never appear on
+  her own TV). Topic names live outside this repo. ntfy has an
+  official iOS app, so her phone platform does not matter; iOS pushes
+  relay via ntfy.sh/APNs, which is another reason to stay on ntfy.sh.
