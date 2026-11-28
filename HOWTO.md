@@ -151,6 +151,16 @@ topic can put text on the TV):
    blank title falls back to the default sender name.
 4. Send a test and watch it land on the TV.
 
+**iPhone senders:** the iOS ntfy app is receive-first. Its ⋯ menu
+offers only "Send test notification" — a canned message, with no
+way to type your own text or set the title. For real messages, open
+the topic in Safari instead: `https://ntfy.sh/<your-topic>` has a
+message box and a Title field, and Share → Add to Home Screen makes
+it feel like an app. The iOS app still delivers notifications
+normally; this was verified live with an iPhone sender on the bench
+build (her test notification reached the TV; her real messages go
+through Safari).
+
 Two things to warn senders about: subscribing means their phone
 also gets a notification whenever anyone sends to the TV, and the
 topic name is a password — do not forward it around.

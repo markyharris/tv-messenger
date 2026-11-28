@@ -306,3 +306,12 @@ fixes, now in v0.1.2:**
   and verify the admin page loads from his phone with Wi-Fi off
   before leaving. Documented in HOWTO section 12 + deploy checklist
   and in the README security notes (docs commit after 1cbffba).
+- **Kim's sender test (Nov 28, 2026):** Kim subscribed from her
+  iPhone and could see the message history, but the iOS ntfy app
+  has no compose box — its menu offers only a canned "Send test
+  notification" (which she sent successfully; the publish path from
+  her phone works). Real messages from an iPhone go through the
+  ntfy web app in Safari (message box + Title field; Add to Home
+  Screen). HOWTO section 9 now documents this. Whether her test
+  notification displayed on the bench TV was not separately
+  confirmed; the topic publish path from her phone is proven.
