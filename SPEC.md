@@ -239,3 +239,17 @@ fixes, now in v0.1.2:**
   message id, and drops events older than 10 minutes, so restarts
   and network blips cannot swallow a message and old ones are never
   re-shown. Stub-server tested (fresh/dup/stale/fresh sequence).
+- **Three display modes (v0.3.0, Nov 28, 2026; Mark's design):** the
+  admin Timing section picks `display_mode`. `repeat` = the original
+  cycle. `repeat_if_off` = if the TV was already on, one showing only
+  (she is probably right there); if the Pi woke it, the full repeat
+  cycle. `stay` = one showing that stays on screen until she switches
+  back herself or `stay_minutes` (default 30) expires; a new message
+  during a stay updates the text in place and restarts the timer. At
+  stay expiry the Pi probes the bus with Request Active Source
+  (tx 1F:85): if the home source positively answers with an Active
+  Source frame, the Pi goes quiet (no return frame, no standby);
+  silence means it does the full restore. The probe is best-effort —
+  if it never fires on a given TV, stay degrades to always-restore.
+  Sandbox dry-run verified all three cycles (takeover/return counts);
+  the probe's reply parsing needs a live bench verdict.

@@ -45,7 +45,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.2.2"
+VERSION = "0.3.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -56,9 +56,11 @@ REPO_RAW = ("https://raw.githubusercontent.com/markyharris/"
 DEFAULTS = {
     "pi_phys": "2.0.0.0",        # this Pi's HDMI physical address (HDMI 2)
     "home_phys": "1.0.0.0",      # home source physical address (HDMI 1, Roku)
+    "display_mode": "repeat",    # repeat | repeat_if_off | stay
     "hold_minutes": 3.0,         # how long a message stays on screen
     "repeats": 2,                # extra showings after the first (0 = once)
     "repeat_gap_minutes": 10.0,  # gap between showings
+    "stay_minutes": 30.0,        # stay mode: restore after this long
     "wake_tv": True,             # power the TV on if it is off
     "return_to_standby": True,   # if we woke the TV, put it back to sleep
     "chime": True,               # play the chime when a message appears
@@ -214,6 +216,34 @@ class Cec:
             time.sleep(0.8)
         self._send_many(self.return_frames(m))
 
+    def home_is_active(self):
+        """Ask the bus who is showing (Request Active Source, 0x85).
+
+        True only on a positive Active Source reply carrying the home
+        address; silence proves nothing (the home source may be asleep
+        or not CEC-responsive), so callers treat False as 'carry on'.
+        Best-effort by design - if it never fires, behavior degrades
+        to always restoring, never to leaving a message up forever."""
+        c, d = phys_bytes(CFG["home_phys"])
+        print("CEC >> tx 1F:85 (who is active?)"
+              + (" (dryrun)" if DRYRUN else ""), flush=True)
+        if DRYRUN:
+            return False
+        try:
+            p = subprocess.Popen(
+                ["cec-client", "-s", "-d", "8"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True)
+            try:
+                out, _ = p.communicate("tx 1F:85\n", timeout=4)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                out, _ = p.communicate()
+        except OSError as e:
+            print(f"CEC active-source probe failed: {e}", flush=True)
+            return False
+        return f":82:{c:02X}:{d:02X}" in (out or "")
+
 
 CEC = Cec()
 
@@ -227,21 +257,27 @@ class Messenger:
         self._cycle_thread = None
         self.chime_nonce = 0
         self.chime_override = None  # dict(preset, volume, scale) or None
+        self.stay_deadline = None   # epoch float while a stay runs
 
     def show_message(self, text, sender):
         text = (text or "").strip()
         if not text:
             return False
         with self.lock:
+            showing_now = bool(self.current and self.current["showing"])
             self.current = {
                 "text": text,
                 "sender": sender or CFG["default_sender"],
                 "received": datetime.now().strftime("%I:%M %p"),
-                "showing": False,
+                "showing": showing_now,
             }
             if self._cycle_thread and self._cycle_thread.is_alive():
-                # A cycle is already running; it will pick up the new text
-                # at its next showing.
+                # A cycle is already running; it will pick up the new
+                # text at its next showing - or, in stay mode, right
+                # away on screen, with the stay timer restarted.
+                if CFG.get("display_mode") == "stay":
+                    self.stay_deadline = (time.time()
+                                          + float(CFG["stay_minutes"]) * 60)
                 return True
             self._cycle_thread = threading.Thread(target=self._cycle,
                                                   daemon=True)
@@ -262,6 +298,7 @@ class Messenger:
 
     def _cycle(self):
         woke_tv = False
+        quiet = False  # stay mode: she is back home; leave the TV alone
         try:
             if CEC.power_status() != "on":
                 if not CFG["wake_tv"]:
@@ -269,20 +306,52 @@ class Messenger:
                 CEC.power_on()
                 woke_tv = True
                 time.sleep(float(CFG["tv_warmup_seconds"]))
-            showings = 1 + max(0, int(CFG["repeats"]))
-            for i in range(showings):
-                if i > 0:
-                    time.sleep(float(CFG["repeat_gap_minutes"]) * 60)
-                CEC.take_screen()
-                self._set_showing(True)
-                time.sleep(float(CFG["hold_minutes"]) * 60)
-                self._set_showing(False)
-                CEC.return_home()
+            mode = CFG.get("display_mode", "repeat")
+            if mode == "stay":
+                quiet = self._stay_once()
+            else:
+                showings = 1 + max(0, int(CFG["repeats"]))
+                if mode == "repeat_if_off" and not woke_tv:
+                    # The TV was already on: she is probably right
+                    # there watching, so one showing is enough.
+                    showings = 1
+                for i in range(showings):
+                    if i > 0:
+                        time.sleep(float(CFG["repeat_gap_minutes"]) * 60)
+                    CEC.take_screen()
+                    self._set_showing(True)
+                    time.sleep(float(CFG["hold_minutes"]) * 60)
+                    self._set_showing(False)
+                    CEC.return_home()
         finally:
             with self.lock:
                 self.current = None
-            if woke_tv and CFG["return_to_standby"]:
+                self.stay_deadline = None
+            if woke_tv and CFG["return_to_standby"] and not quiet:
                 CEC.standby()
+
+    def _stay_once(self):
+        """Stay mode: one showing that remains until she switches
+        back herself or the stay timer expires. Returns True when the
+        home source is positively back on screen at expiry (someone
+        took the TV back) - the caller then skips the standby too."""
+        CEC.take_screen()
+        self._set_showing(True)
+        with self.lock:
+            self.stay_deadline = (time.time()
+                                  + float(CFG["stay_minutes"]) * 60)
+        while True:
+            with self.lock:
+                deadline = self.stay_deadline or 0
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            time.sleep(min(5.0, remaining))
+        self._set_showing(False)
+        if CEC.home_is_active():
+            return True
+        CEC.return_home()
+        return False
 
     def state(self):
         with self.lock:
@@ -671,6 +740,26 @@ ADMIN_HTML = """<!DOCTYPE html>
   <h2>Message timing</h2>
   <form method="post" action="/admin/save">
     <input type="hidden" name="section" value="timing">
+    <label>Display mode</label>
+    <div class="ladder">
+      <input type="radio" name="display_mode" value="repeat" id="dm_rep"
+        {% if cfg.display_mode == 'repeat' %}checked{% endif %}>
+      <label for="dm_rep">Repeat showings - show, return, repeat as
+      set below</label>
+    </div>
+    <div class="ladder">
+      <input type="radio" name="display_mode" value="repeat_if_off"
+        id="dm_off"
+        {% if cfg.display_mode == 'repeat_if_off' %}checked{% endif %}>
+      <label for="dm_off">Repeat only if the TV was off - if it was
+      already on, one showing (she is probably watching)</label>
+    </div>
+    <div class="ladder">
+      <input type="radio" name="display_mode" value="stay" id="dm_stay"
+        {% if cfg.display_mode == 'stay' %}checked{% endif %}>
+      <label for="dm_stay">Show once and stay - stays on screen until
+      she switches back, or the stay timer restores things</label>
+    </div>
     <div class="row"><label>Time on screen</label>
       <input type="range" name="hold_minutes" min="0.5" max="15"
              step="0.5" value="{{ cfg.hold_minutes }}" data-out="oHold">
@@ -686,6 +775,11 @@ ADMIN_HTML = """<!DOCTYPE html>
              step="1" value="{{ cfg.repeat_gap_minutes }}"
              data-out="oGap">
       <output id="oGap">{{ cfg.repeat_gap_minutes }}</output>
+      <span class="unit">min</span></div>
+    <div class="row"><label>Stay restore after</label>
+      <input type="range" name="stay_minutes" min="5" max="120"
+             step="5" value="{{ cfg.stay_minutes }}" data-out="oStay">
+      <output id="oStay">{{ cfg.stay_minutes }}</output>
       <span class="unit">min</span></div>
     <div class="check"><input type="checkbox" name="wake_tv" id="wake_tv"
       {% if cfg.wake_tv %}checked{% endif %}>
@@ -925,11 +1019,15 @@ def admin_save():
     f = request.form
     section = f.get("section", "")
     if section == "timing":
+        if f.get("display_mode") in ("repeat", "repeat_if_off", "stay"):
+            CFG["display_mode"] = f["display_mode"]
         CFG["hold_minutes"] = _f(f.get("hold_minutes"), 0.5, 15,
                                  CFG["hold_minutes"])
         CFG["repeats"] = _i(f.get("repeats"), 0, 3, CFG["repeats"])
         CFG["repeat_gap_minutes"] = _f(f.get("repeat_gap_minutes"), 1,
                                        30, CFG["repeat_gap_minutes"])
+        CFG["stay_minutes"] = _f(f.get("stay_minutes"), 5, 120,
+                                 CFG["stay_minutes"])
         CFG["wake_tv"] = "wake_tv" in f
         CFG["return_to_standby"] = "return_to_standby" in f
     elif section == "tv":
