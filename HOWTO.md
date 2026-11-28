@@ -1,0 +1,229 @@
+# TV Messenger — Build and Deploy HOWTO
+
+Build your own TV Messenger: a Raspberry Pi that puts family
+messages on a TV in huge text, for someone who misses phone texts.
+Start to finish is about an hour, plus whatever time your TV's CEC
+personality takes to figure out (the admin page does most of that
+work for you).
+
+Everything here was learned on a real bench build; the
+troubleshooting section at the end is the list of things that
+actually went wrong, so you can skip them.
+
+## 1. What you need
+
+- Raspberry Pi 3, 4, or 5, with its proper wall power supply
+  (5 V / 2.5 A or better). **Power it from the wall, never from the
+  TV's USB port** — TV USB ports sleep with the TV, and a Pi that
+  loses power mid-write is how SD cards get corrupted.
+- microSD card, 16 GB or larger (a name-brand card; this box writes
+  little, but cheap cards are the number one failure).
+- HDMI cable.
+- A TV with HDMI-CEC and one **free** HDMI input. CEC is called
+  different things: Samsung *Anynet+*, LG *SimpLink*, Sony *BRAVIA
+  Sync*, Panasonic *VIERA Link*, Vizio/TCL just *CEC*.
+- The viewer's usual source (Roku, Fire TV, cable box) on its own
+  input, left exactly as it is.
+- Your home Wi-Fi, and a computer for the setup steps.
+
+## 2. Image the SD card
+
+1. Use Raspberry Pi Imager with **Raspberry Pi OS Lite** (64-bit).
+2. In the Imager's settings, set:
+   - Hostname: `tvmsg`
+   - Username: `tvmsg`, with a password you keep
+   - Your Wi-Fi name and password
+   - Enable SSH
+3. Write the card, put it in the Pi, plug the Pi into the TV's spare
+   HDMI input and into wall power, and turn the TV on once so the Pi
+   is discovered on the CEC bus.
+
+From here on, everything is over SSH or the admin web page — the Pi
+never needs a keyboard again.
+
+## 3. Install the software
+
+```bash
+ssh tvmsg@tvmsg.local
+sudo apt install -y git
+git clone https://github.com/markyharris/tv-messenger.git ~/tv-messenger
+cd ~/tv-messenger
+bash install.sh
+sudo reboot
+```
+
+Notes that matter:
+
+- Raspberry Pi OS **Lite does not include git** — that is why the
+  first `apt install` line exists. Without it the clone fails.
+- `install.sh` installs the packages (including `cec-utils`, `cage`,
+  Chromium, and the color emoji font), builds the Python venv,
+  points the default sound output at the TV's HDMI card, registers
+  the services, and runs the resilience setup at the end.
+- The **reboot is required** on a first install: the kiosk service
+  needs a group membership that only takes effect after one.
+
+## 4. Turn on CEC on the TV
+
+CEC is often **off by default**. Find it in the TV's settings (look
+under System, Devices, or HDMI settings; search the menu for the
+brand name from step 1) and enable it. While you are in the menus,
+note which input the streaming stick uses (usually HDMI 1) and which
+one the Pi is on (HDMI 2 here) — the admin page wants those as
+*physical addresses*: HDMI 1 is `1.0.0.0`, HDMI 2 is `2.0.0.0`, and
+so on.
+
+## 5. First configuration (admin page)
+
+Open `http://tvmsg.local:8080/admin` from any browser on the same
+network.
+
+1. **ntfy section:** invent your topic. It must be long and random —
+   it is effectively the password to the TV. A good pattern is
+   `tvmsg-` plus 20 random hex characters; on any Linux box,
+   `echo tvmsg-$(openssl rand -hex 10)` makes one. Paste it in and
+   save. **Keep it private and never put it in a public place.**
+2. **TV Setup section:** set the Pi's physical address and the home
+   source's physical address to match your inputs, and save.
+3. Run the **CEC bus scan** on the same section — it lists what the
+   TV sees on the bus and confirms the Pi is talking.
+4. Try the **Take screen** test button: the TV should switch to the
+   Pi's input (you will see a clock and "No new messages").
+
+## 6. Find your TV's return method (the ladder)
+
+Taking the screen is standardized; giving it back is not. The TV
+Setup section has four return methods with Test buttons, ranked most
+common first:
+
+1. Routing Change broadcast
+2. Set Stream Path
+3. Wake source + Set Stream Path
+4. Inactive Source
+
+With the TV showing the Pi's screen, press each method's **Test**
+button in order until the TV switches back to the home source. Save
+the winner in the same section — it is stored per TV, and the box
+uses it for every return from then on. On the bench Vizio only
+method 1 worked; your TV may differ, and that is expected.
+
+Then test the full power path once: turn the TV off, send a test
+message from the admin Send section, and watch the whole cycle —
+TV wakes, message shows, TV returns home, and (if it was off and
+"return to standby" is on) the TV turns itself back off.
+
+## 7. Pick a chime the viewer can actually hear
+
+In the **Chime** section, each preset has a Play button that plays
+it on the TV. Age-related hearing loss removes high frequencies
+first, so start with **Deep Doorbell** and work down the list with
+the actual viewer in the room if you can. Set the volume and note
+length, save, and confirm with a real message — the chime plays when
+a showing starts.
+
+## 8. Choose a display mode
+
+In **Timing**, pick how messages behave (see the README for the
+full descriptions):
+
+- Someone is usually home and watching: **Repeat only if the TV was
+  off** is the gentle default.
+- The viewer often misses things entirely: **Repeat showings** with
+  2 repeats and a 10-minute gap.
+- The viewer hates being interrupted and will switch back herself:
+  **Show once and stay**, 30 minutes.
+
+Also pick a screen background in **Look** — Midnight Blue is a good
+default — and send a message with an emoji in it to confirm the
+emojis show in color.
+
+## 9. Set up the senders
+
+For each person who may send (keep the list short — anyone with the
+topic can put text on the TV):
+
+1. Install the free **ntfy** app (App Store or Play Store; there is
+   an official app for both iPhone and Android).
+2. In the app, subscribe to your topic (the + button; the server
+   stays `ntfy.sh`).
+3. To send: open the topic, write the message, and put **your name
+   in the Title field** — the TV shows "Message from {Title}", and a
+   blank title falls back to the default sender name.
+4. Send a test and watch it land on the TV.
+
+Two things to warn senders about: subscribing means their phone
+also gets a notification whenever anyone sends to the TV, and the
+topic name is a password — do not forward it around.
+
+**Replies (optional):** if the TV's owner should be able to message
+a phone back, create a *second* random topic the same way, subscribe
+the recipients' phones to it, and install ntfy on the owner's phone
+subscribed to just that topic. The Pi never subscribes to it, so her
+messages go to phones only and never appear on her own TV.
+
+## 10. Resilience (already installed — verify it)
+
+`install.sh` ran `resilience.sh` at the end. After your reboot from
+step 3, verify the watchdog is armed:
+
+```bash
+systemctl show -p RuntimeWatchdogUSec
+```
+
+It should print `RuntimeWatchdogUSec=14s`. The health timer shows
+under `systemctl --user list-timers tvmsg-health.timer`. If you ever
+need to redo this layer (new card, fresh image), just run
+`bash ~/tv-messenger/resilience.sh` and reboot.
+
+## 11. Deploy checklist (at the viewer's home)
+
+- [ ] CEC enabled in her TV's settings
+- [ ] Pi on a free input, wall power (not TV USB)
+- [ ] Physical addresses set for *her* inputs (they may differ from
+      your bench)
+- [ ] Return-method ladder run on *her* TV; winner saved
+- [ ] Chime picked with her in the room, at her real volume
+- [ ] Display mode chosen for her habits
+- [ ] A message sent from your phone, from somewhere else in the
+      house — full cycle watched once
+- [ ] A message sent after you have left (the real test)
+- [ ] Her phone set up on the reply topic, if you use one
+- [ ] Topic shared with the other senders, privately
+
+Nothing about the viewer's routine changes: her remote, her stick,
+and her input all stay exactly as they were. The Pi only borrows
+the screen.
+
+## 12. Maintenance
+
+- **Updates:** the admin System section flags new versions; press
+  **Update now**. The box pulls the code and restarts itself.
+- **Finding the box:** it serves a Project Finder fingerprint at
+  `/api/status`, and the idle screen shows its admin address.
+- **Logs if something is off:** `journalctl --user -u tvmsg.service`
+  over SSH.
+
+## 13. Troubleshooting (bench-learned)
+
+| Symptom | Likely cause and fix |
+|---|---|
+| No chime at all | Sound is going to the headphone jack. The installer writes `~/.asoundrc` to the HDMI card — check it exists. Do not add a Chromium `--alsa-output-device` flag; on the bench it silenced the chime completely. |
+| Emojis show as empty boxes or outlines | Install the color emoji font: `sudo apt install -y fonts-noto-color-emoji`, then resend (no reboot needed). |
+| TV takes the message but never returns | Wrong return method for this TV — run the ladder (step 6). Also possible: the home source fell asleep during a long hold; the wake poke in the return path handles it, so test with a long hold, not just a short one. |
+| Return works but takes ~10 seconds | Old behavior — update. Current code batches the return frames into one CEC session. |
+| A message sent during an update/restart never appeared | It was published while the service was down. Current code replays the last 2 minutes on reconnect; resend if it was older. |
+| Message text renders tiny | Fixed in v0.4.1 (the auto-fit measured the wrong element). Update. |
+| Kiosk screen is black / service crash-loops after install | The seat group change needs the one reboot from step 3. |
+| `git clone` fails on a fresh Lite image | git is not in Lite — `sudo apt install -y git` first (step 3). |
+| TV will not wake for a message | CEC is off in the TV settings (step 4), or the Pi is on TV USB power that sleeps with the TV (step 1). |
+| Sender's messages all say the default name | The ntfy **Title** field was left blank — the name comes from the title (step 9). |
+
+## 14. Optional: moving the box to a new home
+
+The box joins the Wi-Fi it was set up on. To move it to a different
+network without a keyboard, a rehoming tool such as Comitup (a
+captive-portal join flow) can be installed alongside; it is a
+separate step and not required for a fixed installation. At minimum,
+before unplugging at the old place, note the admin address — after
+the move, the idle screen and Project Finder are how you find it on
+the new network.
