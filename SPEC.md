@@ -202,3 +202,26 @@ fixes, now in v0.1.2:**
 - IR blaster fallback if CEC fails on her TV (JubileeTV ships one for this).
 - One Pi per additional TV, same ntfy topic with per-TV subtopics.
 - Self-hosted ntfy on the logbook frame Pi already at her house.
+- **TV-off path PASSED end to end (Nov 28, 2026 morning):** with the
+  bench TV in standby, a posted message woke it, displayed, returned
+  to HDMI 1, repeated twice more on the configured gaps, and after the
+  final return the TV put itself back to standby (~08:20). Every CEC
+  behavior in this spec is now bench-proven.
+- **v0.2.0 (Nov 28, 2026): admin page + chime picker + batched return.**
+  Admin at /admin (painter-clock v24 pattern): Send a message; Timing
+  sliders; Chime presets with Play-on-TV audition plus volume and
+  note-length sliders; TV Setup with a CEC bus scan, power/takeover
+  test buttons, and the return methods as a ranked ladder with Test
+  buttons — the winner is saved per TV as `return_method`, and
+  `return_home()` dispatches on it; ntfy settings; System with an
+  update checker (compares VERSION against the GitHub repo, flag only)
+  and Update now via a `tvmsg-update.service` oneshot (git pull +
+  restart), plus a Pi reboot button (sudoers rule installed for
+  `systemctl reboot`). The return sequence is batched: wake poke in
+  one cec-client session, return frame in one more (was three separate
+  sessions and ~10 s of lag). install.sh no longer passes
+  `--alsa-output-device` to Chromium — that flag is the prime suspect
+  for the silent v0.1.3 chime; audio follows the .asoundrc HDMI
+  default. Project Finder recognizes `"device": "tv-messenger"`.
+  Bench verification pending: chime loudness in the room, return lag,
+  admin walk-through on the Vizio.

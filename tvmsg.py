@@ -7,13 +7,22 @@ full-screen via the kiosk page, holds it, optionally repeats it, then
 routes the TV back to the home input (the Roku). If the Pi woke the TV,
 it can put it back to sleep afterwards.
 
-CEC facts proven on the bench (Nov 27, 2026, Vizio test TV):
+CEC facts proven on the bench (Nov 27-28, 2026, Vizio test TV):
   - `standby 0` powers the TV off; `on 0` powers it on, landing on the
     home/last input (NOT on the Pi) - so a takeover needs the `as` step.
   - `as` (Active Source) switches the TV to the Pi.
   - Set Stream Path and Inactive Source were IGNORED by the Vizio.
     Return home works via a Routing Change broadcast (opcode 0x80):
     tx 1F:80:<pi phys>:<home phys>
+  - The return is state-dependent: a home source asleep after the hold
+    may be refused, so the Pi pokes it awake (Play keypress) first.
+  - The full TV-off path is verified end to end: wake from standby,
+    show (with repeats), return, and back to standby.
+
+The return method is per-TV config (`return_method`), because TVs
+differ in which command they obey. The admin page's TV Setup section
+offers the methods as a ranked test ladder so a new TV can be set up
+from a browser, with no SSH.
 
 Set TVMSG_CEC_DRYRUN=1 to log CEC commands instead of executing them
 (bench debugging and off-device testing).
@@ -23,6 +32,7 @@ import io
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 import threading
@@ -32,13 +42,16 @@ import urllib.error
 import wave
 from datetime import datetime
 
-from flask import Flask, Response, request, jsonify, render_template_string
+from flask import (Flask, Response, jsonify, redirect, render_template_string,
+                   request)
 
-VERSION = "0.1.3"
+VERSION = "0.2.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
 PORT = int(os.environ.get("TVMSG_PORT", "8080"))
+REPO_RAW = ("https://raw.githubusercontent.com/markyharris/"
+            "tv-messenger/main/tvmsg.py")
 
 DEFAULTS = {
     "pi_phys": "2.0.0.0",        # this Pi's HDMI physical address (HDMI 2)
@@ -49,13 +62,27 @@ DEFAULTS = {
     "wake_tv": True,             # power the TV on if it is off
     "return_to_standby": True,   # if we woke the TV, put it back to sleep
     "chime": True,               # play the chime when a message appears
+    "chime_preset": "current",   # key into CHIME_PRESETS
+    "chime_volume": 0.9,         # 0.1 .. 1.0
+    "chime_scale": 1.0,          # note length multiplier 0.6 .. 1.8
     "home_logical": 4,           # home source CEC logical address (playback 1)
     "wake_home_on_return": True,  # poke home source awake before routing back
+    "return_method": "routing_change",  # key into RETURN_METHODS
     "ntfy_topic": "",            # private ntfy topic; empty disables ntfy
     "ntfy_server": "https://ntfy.sh",
     "default_sender": "Mark",
     "tv_warmup_seconds": 4,      # delay after power-on before switching
 }
+
+# Ranked by how likely a TV is to obey each one; the admin page offers
+# them in this order as test buttons, and the winner is saved per TV.
+RETURN_METHODS = [
+    ("routing_change", "Routing Change broadcast"),
+    ("stream_path", "Set Stream Path"),
+    ("stream_path_wake", "Wake source, then Set Stream Path"),
+    ("inactive_source", "Inactive Source"),
+]
+RETURN_METHOD_KEYS = [k for k, _ in RETURN_METHODS]
 
 
 def load_config():
@@ -69,6 +96,14 @@ def load_config():
     return cfg
 
 
+def save_config():
+    try:
+        with open(CONFIG_PATH, "w") as f:
+            json.dump(CFG, f, indent=1, sort_keys=True)
+    except OSError as e:
+        print(f"config save failed: {e}", flush=True)
+
+
 CFG = load_config()
 
 
@@ -78,22 +113,57 @@ def phys_bytes(phys):
     return (p[0] << 4) | p[1], (p[2] << 4) | p[3]
 
 
+def parse_scan(out):
+    """Parse `cec-client` scan output into a list of device dicts."""
+    devices = []
+    cur = None
+    for line in (out or "").splitlines():
+        m = re.match(r"device #(\d+):\s*(.*)", line.strip())
+        if m:
+            cur = {"num": m.group(1), "name": m.group(2).strip(),
+                   "phys": "", "vendor": "", "osd": "", "power": ""}
+            devices.append(cur)
+            continue
+        if cur is None:
+            continue
+        m = re.match(r"(address|vendor|osd string|power status):\s*(.*)",
+                     line.strip())
+        if m:
+            key = {"address": "phys", "osd string": "osd",
+                   "power status": "power"}.get(m.group(1), m.group(1))
+            cur[key] = m.group(2).strip()
+    return devices
+
+
 class Cec:
     """Thin wrapper over cec-client, one-shot mode (proven on the bench)."""
 
-    def _send(self, cmd):
-        print(f"CEC >> {cmd}" + (" (dryrun)" if DRYRUN else ""), flush=True)
+    def _run(self, cmds, timeout=30):
+        for cmd in cmds:
+            print(f"CEC >> {cmd}" + (" (dryrun)" if DRYRUN else ""),
+                  flush=True)
         if DRYRUN:
             return ""
         try:
             r = subprocess.run(
                 ["cec-client", "-s", "-d", "1"],
-                input=cmd + "\n", capture_output=True, text=True, timeout=30,
+                input="\n".join(cmds) + "\n",
+                capture_output=True, text=True, timeout=timeout,
             )
             return r.stdout or ""
         except (OSError, subprocess.TimeoutExpired) as e:
             print(f"CEC send failed: {e}", flush=True)
             return ""
+
+    def _send(self, cmd, timeout=30):
+        return self._run([cmd], timeout=timeout)
+
+    def _send_many(self, cmds):
+        """Several frames in ONE cec-client session: each separate
+        invocation pays seconds of adapter startup, and three of them
+        in a row made the return lag ~10 s behind the screen change."""
+        if cmds:
+            self._run(cmds)
 
     def power_status(self):
         out = self._send("pow 0")
@@ -112,23 +182,37 @@ class Cec:
     def take_screen(self):
         self._send("as")
 
-    def wake_home(self):
-        """Poke the home source awake with a Play keypress. A source that
-        fell asleep during the hold may be refused by the TV when we try
-        to route back to it (seen on the bench: return failed after a
-        3-minute hold with a sleeping Fire TV, worked when it was awake).
-        """
-        la = int(CFG.get("home_logical", 4))
-        self._send(f"tx 1{la:X}:44:44")  # User Control Pressed: Play
-        self._send(f"tx 1{la:X}:45")     # User Control Released
+    def scan(self):
+        return parse_scan(self._send("scan", timeout=60))
 
-    def return_home(self):
-        if CFG.get("wake_home_on_return", True):
-            self.wake_home()
-            time.sleep(1.0)
+    def wake_frames(self):
+        """Poke the home source awake with a Play keypress. A source
+        that fell asleep during the hold may be refused by the TV when
+        we try to route back to it (seen on the bench: the return
+        failed after a 3-minute hold with a sleeping Fire TV, and
+        worked when it was awake)."""
+        la = int(CFG.get("home_logical", 4))
+        return [f"tx 1{la:X}:44:44",   # User Control Pressed: Play
+                f"tx 1{la:X}:45"]      # User Control Released
+
+    def return_frames(self, method=None):
         a, b = phys_bytes(CFG["pi_phys"])
         c, d = phys_bytes(CFG["home_phys"])
-        self._send(f"tx 1F:80:{a:02X}:{b:02X}:{c:02X}:{d:02X}")
+        m = method or CFG.get("return_method", "routing_change")
+        if m == "stream_path":
+            return [f"tx 1F:86:{c:02X}:{d:02X}"]
+        if m == "stream_path_wake":
+            return self.wake_frames() + [f"tx 1F:86:{c:02X}:{d:02X}"]
+        if m == "inactive_source":
+            return [f"tx 10:9D:{a:02X}:{b:02X}"]
+        return [f"tx 1F:80:{a:02X}:{b:02X}:{c:02X}:{d:02X}"]
+
+    def return_home(self, method=None):
+        m = method or CFG.get("return_method", "routing_change")
+        if CFG.get("wake_home_on_return", True) and m != "stream_path_wake":
+            self._send_many(self.wake_frames())
+            time.sleep(0.8)
+        self._send_many(self.return_frames(m))
 
 
 CEC = Cec()
@@ -141,6 +225,8 @@ class Messenger:
         self.lock = threading.Lock()
         self.current = None      # dict(text, sender, received, showing)
         self._cycle_thread = None
+        self.chime_nonce = 0
+        self.chime_override = None  # dict(preset, volume, scale) or None
 
     def show_message(self, text, sender):
         text = (text or "").strip()
@@ -161,6 +247,13 @@ class Messenger:
                                                   daemon=True)
             self._cycle_thread.start()
             return True
+
+    def test_chime(self, preset=None, volume=None, scale=None):
+        """Ask the kiosk page to play a chime now (admin audition)."""
+        with self.lock:
+            self.chime_nonce += 1
+            self.chime_override = {"preset": preset, "volume": volume,
+                                   "scale": scale}
 
     def _set_showing(self, flag):
         with self.lock:
@@ -193,9 +286,11 @@ class Messenger:
 
     def state(self):
         with self.lock:
-            if not self.current:
-                return {"showing": False}
-            return dict(self.current)
+            base = dict(self.current) if self.current else {}
+            base.setdefault("showing", False)
+            base["chime_nonce"] = self.chime_nonce
+            base["chime_override"] = self.chime_override
+            return base
 
 
 MSG = Messenger()
@@ -232,22 +327,59 @@ def ntfy_loop():
             backoff = min(backoff * 2, 300)
 
 
-def make_chime_wav():
-    """Two climbing note pairs (784 -> 988 Hz, played twice) as WAV bytes.
+# Chime patterns: (frequency Hz, start s, duration s) at scale 1.0.
+# Brenda is hard of hearing and age-related loss takes the high
+# frequencies first, so the list leads with low, long patterns. The
+# WAV is rendered from config (preset + volume + note-length scale)
+# and played by the kiosk page with an <audio> element: the bench
+# showed a WebAudio oscillator stayed silent in kiosk Chromium even
+# with the autoplay flag, while an audio element works.
+CHIME_PRESETS = {
+    "deep_doorbell": ("Deep Doorbell - low, descending",
+                      [(392.0, 0.0, 1.00), (330.0, 0.85, 1.60)]),
+    "low_climb": ("Low Climb - 523 to 659, twice",
+                  [(523.0, 0.0, 0.55), (659.0, 0.50, 0.90),
+                   (523.0, 1.60, 0.55), (659.0, 2.10, 1.20)]),
+    "current": ("Current - 784 to 988, twice",
+                [(784.0, 0.0, 0.55), (988.0, 0.45, 0.85),
+                 (784.0, 1.45, 0.55), (988.0, 1.90, 1.10)]),
+    "bright": ("Bright - 988 to 1319, twice",
+               [(988.0, 0.0, 0.50), (1319.0, 0.42, 0.85),
+                (988.0, 1.42, 0.50), (1319.0, 1.84, 1.05)]),
+    "triple_knock": ("Triple Knock - one low note, three strikes",
+                     [(440.0, 0.0, 0.65), (440.0, 0.90, 0.65),
+                      (440.0, 1.80, 1.10)]),
+    "long_alert": ("Long Alert - alternating, about 4 seconds",
+                   [(659.0, 0.0, 0.45), (880.0, 0.50, 0.45),
+                    (659.0, 1.00, 0.45), (880.0, 1.50, 0.45),
+                    (659.0, 2.00, 0.45), (880.0, 2.50, 1.00)]),
+}
 
-    Served as /chime.wav and played with an <audio> element: the bench
-    showed a WebAudio oscillator version stayed silent in kiosk Chromium
-    even with the autoplay flag, while a plain audio element is the
-    mechanism signage players rely on.
-    """
+_chime_cache = {}
+
+
+def render_chime(preset=None, volume=None, scale=None):
+    preset = preset if preset in CHIME_PRESETS else CFG["chime_preset"]
+    if preset not in CHIME_PRESETS:
+        preset = "current"
+    try:
+        volume = float(CFG["chime_volume"] if volume is None else volume)
+    except (TypeError, ValueError):
+        volume = 0.9
+    try:
+        scale = float(CFG["chime_scale"] if scale is None else scale)
+    except (TypeError, ValueError):
+        scale = 1.0
+    volume = min(1.0, max(0.05, volume))
+    scale = min(2.5, max(0.4, scale))
+    key = (preset, round(volume, 3), round(scale, 3))
+    if key in _chime_cache:
+        return _chime_cache[key]
     sr = 22050
-    # Two climbing pairs (784 -> 988 Hz), long and near full volume:
-    # the first bench version (single short pair at 0.35 gain) was
-    # audible but far too faint and quick to alert someone across a
-    # room. This one is meant to be unmissable.
-    notes = [(784.0, 0.0, 0.55), (988.0, 0.45, 0.85),
-             (784.0, 1.45, 0.55), (988.0, 1.90, 1.10)]
-    total_s = 3.1
+    notes = [(f, s * scale, d * scale)
+             for f, s, d in CHIME_PRESETS[preset][1]]
+    total_s = max(s + d for _, s, d in notes) + 0.15
+    gain = 0.55 * volume
     frames = bytearray()
     for i in range(int(sr * total_s)):
         t = i / sr
@@ -256,7 +388,7 @@ def make_chime_wav():
             lt = t - start
             if 0.0 <= lt < dur:
                 env = min(1.0, lt / 0.03) * (1.0 - lt / dur) ** 0.8
-                v += 0.45 * env * math.sin(2.0 * math.pi * freq * lt)
+                v += gain * env * math.sin(2.0 * math.pi * freq * lt)
         frames += struct.pack("<h", int(max(-1.0, min(1.0, v)) * 32767))
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
@@ -264,14 +396,74 @@ def make_chime_wav():
         w.setsampwidth(2)
         w.setframerate(sr)
         w.writeframes(bytes(frames))
-    return buf.getvalue()
+    _chime_cache.clear()
+    _chime_cache[key] = buf.getvalue()
+    return _chime_cache[key]
 
 
-CHIME_WAV = make_chime_wav()
+def chime_src(preset=None, volume=None, scale=None):
+    q = []
+    if preset:
+        q.append("p=" + str(preset))
+    if volume is not None:
+        q.append("v=" + str(volume))
+    if scale is not None:
+        q.append("s=" + str(scale))
+    return "/chime.wav" + ("?" + "&".join(q) if q else "")
 
+
+# ---------------------------------------------------------------- updates
+
+UPDATE = {"available": False, "remote": None, "checked": None,
+          "error": None}
+
+
+def _vtuple(s):
+    try:
+        return tuple(int(x) for x in str(s).split("."))
+    except ValueError:
+        return (0,)
+
+
+def check_update():
+    try:
+        req = urllib.request.Request(REPO_RAW,
+                                     headers={"User-Agent": "tvmsg"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            text = resp.read().decode("utf-8", "replace")
+        m = re.search(r'VERSION\s*=\s*"([0-9.]+)"', text)
+        if not m:
+            raise ValueError("no VERSION found in repo file")
+        remote = m.group(1)
+        UPDATE.update(remote=remote,
+                      available=_vtuple(remote) > _vtuple(VERSION),
+                      checked=datetime.now().strftime("%I:%M %p"),
+                      error=None)
+    except Exception as e:  # offline at Mom's is normal; stay quiet
+        UPDATE.update(error=str(e)[:80],
+                      checked=datetime.now().strftime("%I:%M %p"))
+    return UPDATE
+
+
+def update_loop():
+    while True:
+        check_update()
+        time.sleep(6 * 3600)
+
+
+ICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' "
+        "viewBox='0 0 100 100'%3E%3Cpath d='M35 32 L50 12 L65 32' "
+        "stroke='%23ffb02e' stroke-width='6' fill='none' "
+        "stroke-linecap='round'/%3E%3Crect x='8' y='32' width='84' "
+        "height='58' rx='9' fill='%23ffb02e'/%3E%3Crect x='21' y='45' "
+        "width='58' height='32' rx='5' fill='%23111'/%3E%3Ccircle "
+        "cx='38' cy='61' r='4.5' fill='%23fff'/%3E%3Ccircle cx='50' "
+        "cy='61' r='4.5' fill='%23fff'/%3E%3Ccircle cx='62' cy='61' "
+        "r='4.5' fill='%23fff'/%3E%3C/svg%3E")
 
 DISPLAY_HTML = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>TV Messenger</title>
+<link rel="icon" href="{{ icon }}">
 <style>
   html,body{margin:0;height:100%;background:#000;color:#fff;
     font-family:Verdana,Arial,sans-serif;overflow:hidden}
@@ -300,9 +492,10 @@ DISPLAY_HTML = """<!DOCTYPE html>
     <div id="text"></div>
     <div id="when"></div>
   </div>
-  <audio id="chimeEl" src="/chime.wav" preload="auto"></audio>
+  <audio id="chimeEl" preload="auto"></audio>
 <script>
-var lastReceived = "";
+var CHIME_ON = {{ 'true' if chime else 'false' }};
+var lastReceived = "", lastChimeNonce = 0;
 function fitText(el){
   var size = 12; el.style.fontSize = size + "vw";
   while(size > 2 && (el.scrollHeight > el.clientHeight ||
@@ -310,10 +503,10 @@ function fitText(el){
     size -= 0.5; el.style.fontSize = size + "vw";
   }
 }
-function chime(){
+function playSrc(src){
   var a = document.getElementById('chimeEl');
   try{
-    a.currentTime = 0;
+    a.src = src; a.load();
     var p = a.play();
     if(p && p.catch) p.catch(function(){});
   }catch(e){}
@@ -330,6 +523,14 @@ function poll(){
   fetch('/state').then(function(r){return r.json()}).then(function(s){
     var idle = document.getElementById('idle'),
         msg = document.getElementById('msg');
+    if(CHIME_ON && s.chime_nonce && s.chime_nonce !== lastChimeNonce){
+      lastChimeNonce = s.chime_nonce;
+      var o = s.chime_override || {};
+      playSrc('/chime.wav?p=' + encodeURIComponent(o.preset || '') +
+              '&v=' + (o.volume == null ? '' : o.volume) +
+              '&s=' + (o.scale == null ? '' : o.scale) +
+              '&n=' + s.chime_nonce);
+    }
     if(s.showing){
       msg.style.display = 'flex'; idle.style.display = 'none';
       document.getElementById('from').textContent =
@@ -339,7 +540,8 @@ function poll(){
       document.getElementById('when').textContent = 'Received ' + s.received;
       if(lastReceived !== s.received + s.text){
         lastReceived = s.received + s.text;
-        if({{ 'true' if chime else 'false' }}) chime();
+        if(CHIME_ON) playSrc('/chime.wav?n=' +
+                             encodeURIComponent(lastReceived));
       }
     } else {
       msg.style.display = 'none'; idle.style.display = 'flex';
@@ -350,12 +552,311 @@ setInterval(poll, 1500); poll();
 </script>
 </body></html>"""
 
+REFRESH_HTML = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>TV Messenger</title>
+<link rel="icon" href="{{ icon }}">
+<style>
+  body{font-family:Verdana,Arial,sans-serif;background:#111;color:#ddd;
+    display:flex;align-items:center;justify-content:center;height:100vh;
+    margin:0;text-align:center}
+</style></head>
+<body>
+  <div>
+    <p style="font-size:1.3em">{{ msg }}</p>
+    <p>Waiting for the service to answer again...</p>
+  </div>
+<script>
+function check(){
+  fetch('/health').then(function(r){
+    if(r.ok){ setTimeout(function(){ location.replace('/admin#system'); },
+                          1000); }
+    else setTimeout(check, 2000);
+  }).catch(function(){ setTimeout(check, 2000); });
+}
+setTimeout(check, 2500);
+</script>
+</body></html>"""
+
+
+ADMIN_HTML = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>TV Messenger Admin</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="{{ icon }}">
+<style>
+  body{font-family:Verdana,Arial,sans-serif;background:#141414;color:#eee;
+    margin:0;padding:16px;max-width:760px;margin-left:auto;margin-right:auto}
+  header{display:flex;align-items:center;gap:14px;margin-bottom:18px}
+  header img{width:52px;height:52px}
+  h1{font-size:1.45em;margin:0}
+  .sub{color:#aaa;font-size:.9em;margin-top:3px}
+  .warn{color:#ffb02e}
+  section{background:#1e1e1e;border-left:6px solid var(--a,#888);
+    border-radius:8px;padding:14px 16px;margin-bottom:16px}
+  h2{margin:0 0 10px 0;font-size:1.15em;color:var(--a)}
+  label{display:block;margin:8px 0 3px 0;color:#ccc;font-size:.95em}
+  input[type=text],input[type=number]{width:100%;box-sizing:border-box;
+    padding:9px;font-size:1em;border-radius:6px;border:1px solid #444;
+    background:#111;color:#eee}
+  .row{display:flex;align-items:center;gap:10px;margin:9px 0}
+  .row label{flex:0 0 150px;margin:0}
+  .row input[type=range]{flex:1}
+  .row output{flex:0 0 52px;text-align:right;font-weight:bold}
+  .row .unit{color:#999;flex:0 0 34px}
+  .check{display:flex;align-items:center;gap:9px;margin:9px 0}
+  .check input{width:20px;height:20px}
+  .check label{margin:0}
+  button{background:var(--a);color:#111;border:0;border-radius:6px;
+    padding:9px 16px;font-size:1em;font-weight:bold;cursor:pointer;
+    margin:6px 6px 2px 0}
+  button.plain{background:#333;color:#eee}
+  .hint{color:#999;font-size:.88em;line-height:1.45}
+  .preset{display:flex;align-items:center;gap:8px;margin:6px 0}
+  .preset label{margin:0;flex:1}
+  .preset input{width:19px;height:19px}
+  table{border-collapse:collapse;width:100%;margin-top:8px;font-size:.92em}
+  th,td{border-bottom:1px solid #333;padding:6px 8px;text-align:left}
+  th{color:#aaa}
+  .ladder{display:flex;align-items:center;gap:8px;margin:6px 0}
+  .ladder label{margin:0;flex:1}
+  .ladder input{width:19px;height:19px}
+</style></head>
+<body>
+<header>
+  <img src="{{ icon }}" alt="">
+  <div>
+    <h1>TV Messenger Admin</h1>
+    <div class="sub">Version {{ version }} &middot;
+      {% if st.showing %}message showing now{% else %}idle{% endif %}
+      &middot; ntfy {% if cfg.ntfy_topic %}on{% else %}off{% endif %}
+      {% if update.available %}&middot; <b class="warn">update available:
+      {{ update.remote }}</b>{% endif %}</div>
+  </div>
+</header>
+
+<section style="--a:#ffb02e" id="send">
+  <h2>Send a message</h2>
+  <form method="post" action="/admin/test-message">
+    <label>Message text</label>
+    <input type="text" name="text" placeholder="Test message"
+           maxlength="300">
+    <label>From</label>
+    <input type="text" name="sender" value="{{ cfg.default_sender }}"
+           maxlength="40">
+    <button type="submit">Send to the TV</button>
+  </form>
+  <p class="hint">Runs the full cycle: takeover, hold, repeats, return
+  home (and back to sleep if the Pi woke the TV).</p>
+</section>
+
+<section style="--a:#4da3ff" id="timing">
+  <h2>Message timing</h2>
+  <form method="post" action="/admin/save">
+    <input type="hidden" name="section" value="timing">
+    <div class="row"><label>Time on screen</label>
+      <input type="range" name="hold_minutes" min="0.5" max="15"
+             step="0.5" value="{{ cfg.hold_minutes }}" data-out="oHold">
+      <output id="oHold">{{ cfg.hold_minutes }}</output>
+      <span class="unit">min</span></div>
+    <div class="row"><label>Repeat showings</label>
+      <input type="range" name="repeats" min="0" max="3" step="1"
+             value="{{ cfg.repeats }}" data-out="oRep">
+      <output id="oRep">{{ cfg.repeats }}</output>
+      <span class="unit">extra</span></div>
+    <div class="row"><label>Gap between</label>
+      <input type="range" name="repeat_gap_minutes" min="1" max="30"
+             step="1" value="{{ cfg.repeat_gap_minutes }}"
+             data-out="oGap">
+      <output id="oGap">{{ cfg.repeat_gap_minutes }}</output>
+      <span class="unit">min</span></div>
+    <div class="check"><input type="checkbox" name="wake_tv" id="wake_tv"
+      {% if cfg.wake_tv %}checked{% endif %}>
+      <label for="wake_tv">Wake the TV if it is off</label></div>
+    <div class="check"><input type="checkbox" name="return_to_standby"
+      id="rts" {% if cfg.return_to_standby %}checked{% endif %}>
+      <label for="rts">Put the TV back to sleep afterwards (only if the
+      Pi woke it)</label></div>
+    <button type="submit">Save timing</button>
+  </form>
+</section>
+
+<section style="--a:#51cf66" id="chime">
+  <h2>Chime</h2>
+  <form method="post" action="/admin/chime">
+    <div class="check"><input type="checkbox" name="chime" id="chimeOn"
+      {% if cfg.chime %}checked{% endif %}>
+      <label for="chimeOn">Chime when a message appears</label></div>
+    {% for key, spec in presets.items() %}
+    <div class="preset">
+      <input type="radio" name="chime_preset" value="{{ key }}"
+             id="cp_{{ key }}"
+             {% if cfg.chime_preset == key %}checked{% endif %}>
+      <label for="cp_{{ key }}">{{ spec[0] }}</label>
+      <button type="submit" name="audition" value="{{ key }}"
+              class="plain">Play on TV</button>
+    </div>
+    {% endfor %}
+    <div class="row"><label>Volume</label>
+      <input type="range" name="chime_volume_pct" min="10" max="100"
+             step="5" value="{{ (cfg.chime_volume * 100)|round|int }}"
+             data-out="oVol">
+      <output id="oVol">{{ (cfg.chime_volume * 100)|round|int }}</output>
+      <span class="unit">%</span></div>
+    <div class="row"><label>Note length</label>
+      <input type="range" name="chime_scale_pct" min="60" max="180"
+             step="10" value="{{ (cfg.chime_scale * 100)|round|int }}"
+             data-out="oLen">
+      <output id="oLen">{{ (cfg.chime_scale * 100)|round|int }}</output>
+      <span class="unit">%</span></div>
+    <button type="submit">Save chime</button>
+  </form>
+  <p class="hint">Play uses the slider values above, so you can try a
+  sound at different loudness and length before saving it. The chime
+  comes out of the TV speakers only while the TV is showing this Pi -
+  use TV Setup &rarr; Take screen first, then Play. Low, long sounds
+  carry best for hearing loss.</p>
+</section>
+
+<section style="--a:#b197fc" id="tv">
+  <h2>TV Setup (CEC)</h2>
+  <form method="post" action="/admin/cec">
+    <button type="submit" name="action" value="scan">Scan the CEC bus
+    (takes ~15 s)</button>
+    <button type="submit" name="action" value="take"
+            class="plain">Take screen</button>
+    <button type="submit" name="action" value="power_on"
+            class="plain">Power on</button>
+    <button type="submit" name="action" value="standby"
+            class="plain">Standby</button>
+  </form>
+  {% if scan %}
+  <table>
+    <tr><th>#</th><th>Device</th><th>Address</th><th>Vendor</th>
+        <th>Name</th><th>Power</th></tr>
+    {% for d in scan %}
+    <tr><td>{{ d.num }}</td><td>{{ d.name }}</td><td>{{ d.phys }}</td>
+        <td>{{ d.vendor }}</td><td>{{ d.osd }}</td>
+        <td>{{ d.power }}</td></tr>
+    {% endfor %}
+  </table>
+  <p class="hint">Scanned {{ scan_at }}. The address is the HDMI port:
+  1.0.0.0 is HDMI 1, 2.0.0.0 is HDMI 2.</p>
+  {% endif %}
+  <form method="post" action="/admin/save">
+    <input type="hidden" name="section" value="tv">
+    <label>This Pi's address (its HDMI port)</label>
+    <input type="text" name="pi_phys" value="{{ cfg.pi_phys }}"
+           pattern="[0-9]\\.[0-9]\\.[0-9]\\.[0-9]">
+    <label>Home source address (the Roku's HDMI port)</label>
+    <input type="text" name="home_phys" value="{{ cfg.home_phys }}"
+           pattern="[0-9]\\.[0-9]\\.[0-9]\\.[0-9]">
+    <label>Home source logical address (from the scan order: TV 0,
+    then playback devices 4, 8, 11...)</label>
+    <input type="number" name="home_logical" min="0" max="15"
+           value="{{ cfg.home_logical }}">
+    <div class="check"><input type="checkbox" name="wake_home_on_return"
+      id="whor" {% if cfg.wake_home_on_return %}checked{% endif %}>
+      <label for="whor">Poke the home source awake before returning
+      (a sleeping source can refuse the switch back)</label></div>
+    <label>Return-home method - try them top to bottom at a new TV:
+    Take screen first, then Test, and save the one that sends the TV
+    back to the Roku</label>
+    {% for key, label in methods %}
+    <div class="ladder">
+      <input type="radio" name="return_method" value="{{ key }}"
+             id="rm_{{ key }}"
+             {% if cfg.return_method == key %}checked{% endif %}>
+      <label for="rm_{{ key }}">{{ loop.index }}. {{ label }}</label>
+    </div>
+    {% endfor %}
+    <button type="submit">Save TV setup</button>
+  </form>
+  <form method="post" action="/admin/cec">
+    <p class="hint">Test a return method (acts on the method picked
+    above - save first if you changed it):</p>
+    {% for key, label in methods %}
+    <button type="submit" name="action" value="return:{{ key }}"
+            class="plain">Test: {{ label }}</button>
+    {% endfor %}
+  </form>
+</section>
+
+<section style="--a:#3bc9db" id="ntfy">
+  <h2>Phone sending (ntfy)</h2>
+  <form method="post" action="/admin/save">
+    <input type="hidden" name="section" value="ntfy">
+    <label>Topic (the family secret - anyone who knows it can send and
+    read)</label>
+    <input type="text" name="ntfy_topic" value="{{ cfg.ntfy_topic }}">
+    <label>Server</label>
+    <input type="text" name="ntfy_server" value="{{ cfg.ntfy_server }}">
+    <label>Default sender name (used when a message has no title)</label>
+    <input type="text" name="default_sender"
+           value="{{ cfg.default_sender }}">
+    <button type="submit">Save ntfy</button>
+  </form>
+  <p class="hint">In the ntfy phone app, subscribe to the topic and send
+  a message; its title becomes the "Message from" name. A topic change
+  takes effect after an Update/restart in System below.</p>
+</section>
+
+<section style="--a:#ff8787" id="system">
+  <h2>System</h2>
+  <p>Version {{ version }}.
+  {% if update.available %} <b class="warn">Update available:
+  {{ update.remote }}</b> (checked {{ update.checked }}).
+  {% elif update.error %} Update check failed: {{ update.error }}
+  (checked {{ update.checked }}).
+  {% elif update.checked %} Up to date (checked {{ update.checked }}).
+  {% else %} Update not checked yet.{% endif %}</p>
+  <form method="post" action="/admin/update-check">
+    <button type="submit" class="plain">Check for update</button>
+  </form>
+  <form method="post" action="/admin/update-now">
+    <button type="submit">Update now (pull latest code + restart)</button>
+  </form>
+  <form method="post" action="/admin/reboot">
+    <button type="submit" class="plain">Reboot the Pi</button>
+  </form>
+  <p class="hint">Machine-readable status for Project Finder:
+  <a href="/api/status" style="color:#3bc9db">/api/status</a></p>
+</section>
+
+<script>
+document.querySelectorAll('input[type=range]').forEach(function(r){
+  var o = document.getElementById(r.getAttribute('data-out'));
+  if(o) r.addEventListener('input', function(){ o.textContent = r.value; });
+});
+</script>
+</body></html>"""
+
+
 app = Flask(__name__)
+SCAN_STATE = {"rows": [], "at": ""}
+
+
+def _f(v, lo, hi, default):
+    try:
+        return min(hi, max(lo, float(v)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _i(v, lo, hi, default):
+    try:
+        return min(hi, max(lo, int(float(v))))
+    except (TypeError, ValueError):
+        return default
+
+
+def _arg(name):
+    v = request.args.get(name)
+    return v if v not in (None, "") else None
 
 
 @app.route("/")
 def display():
-    return render_template_string(DISPLAY_HTML, chime=bool(CFG["chime"]))
+    return render_template_string(DISPLAY_HTML, icon=ICON,
+                                  chime=bool(CFG["chime"]))
 
 
 @app.route("/state")
@@ -365,7 +866,8 @@ def state():
 
 @app.route("/chime.wav")
 def chime_wav():
-    return Response(CHIME_WAV, mimetype="audio/wav")
+    return Response(render_chime(_arg("p"), _arg("v"), _arg("s")),
+                    mimetype="audio/wav")
 
 
 @app.route("/message", methods=["POST"])
@@ -382,6 +884,7 @@ def api_status():
         "version": VERSION,
         "showing": MSG.state().get("showing", False),
         "ntfy": bool(CFG["ntfy_topic"]),
+        "update_available": UPDATE["available"],
     })
 
 
@@ -390,6 +893,121 @@ def health():
     return jsonify({"ok": True, "version": VERSION})
 
 
+@app.route("/admin")
+def admin():
+    return render_template_string(
+        ADMIN_HTML, icon=ICON, cfg=CFG, version=VERSION, update=UPDATE,
+        scan=SCAN_STATE["rows"], scan_at=SCAN_STATE["at"],
+        methods=RETURN_METHODS, presets=CHIME_PRESETS, st=MSG.state())
+
+
+@app.route("/admin/save", methods=["POST"])
+def admin_save():
+    f = request.form
+    section = f.get("section", "")
+    if section == "timing":
+        CFG["hold_minutes"] = _f(f.get("hold_minutes"), 0.5, 15,
+                                 CFG["hold_minutes"])
+        CFG["repeats"] = _i(f.get("repeats"), 0, 3, CFG["repeats"])
+        CFG["repeat_gap_minutes"] = _f(f.get("repeat_gap_minutes"), 1,
+                                       30, CFG["repeat_gap_minutes"])
+        CFG["wake_tv"] = "wake_tv" in f
+        CFG["return_to_standby"] = "return_to_standby" in f
+    elif section == "tv":
+        if re.match(r"^[0-9]\.[0-9]\.[0-9]\.[0-9]$",
+                    f.get("pi_phys", "")):
+            CFG["pi_phys"] = f["pi_phys"]
+        if re.match(r"^[0-9]\.[0-9]\.[0-9]\.[0-9]$",
+                    f.get("home_phys", "")):
+            CFG["home_phys"] = f["home_phys"]
+        CFG["home_logical"] = _i(f.get("home_logical"), 0, 15,
+                                 CFG["home_logical"])
+        CFG["wake_home_on_return"] = "wake_home_on_return" in f
+        if f.get("return_method") in RETURN_METHOD_KEYS:
+            CFG["return_method"] = f["return_method"]
+    elif section == "ntfy":
+        CFG["ntfy_topic"] = f.get("ntfy_topic", "").strip()
+        CFG["ntfy_server"] = (f.get("ntfy_server", "").strip()
+                              or "https://ntfy.sh")
+        CFG["default_sender"] = (f.get("default_sender", "").strip()
+                                 or "Mark")
+    save_config()
+    return redirect("/admin#" + (section or ""), code=303)
+
+
+@app.route("/admin/chime", methods=["POST"])
+def admin_chime():
+    f = request.form
+    volume = _f(f.get("chime_volume_pct"), 10, 100, 90) / 100.0
+    scale = _f(f.get("chime_scale_pct"), 60, 180, 100) / 100.0
+    if "audition" in f:
+        # Play on the TV with the on-screen slider values; do not save.
+        MSG.test_chime(preset=f["audition"], volume=volume, scale=scale)
+        return redirect("/admin#chime", code=303)
+    CFG["chime"] = "chime" in f
+    if f.get("chime_preset") in CHIME_PRESETS:
+        CFG["chime_preset"] = f["chime_preset"]
+    CFG["chime_volume"] = volume
+    CFG["chime_scale"] = scale
+    save_config()
+    return redirect("/admin#chime", code=303)
+
+
+@app.route("/admin/test-message", methods=["POST"])
+def admin_test_message():
+    MSG.show_message(request.form.get("text") or "Test message",
+                     request.form.get("sender") or None)
+    return redirect("/admin#send", code=303)
+
+
+@app.route("/admin/cec", methods=["POST"])
+def admin_cec():
+    action = request.form.get("action", "")
+    if action == "scan":
+        SCAN_STATE["rows"] = CEC.scan()
+        SCAN_STATE["at"] = datetime.now().strftime("%I:%M %p")
+    elif action == "take":
+        CEC.take_screen()
+    elif action == "power_on":
+        CEC.power_on()
+    elif action == "standby":
+        CEC.standby()
+    elif action.startswith("return:"):
+        CEC.return_home(action.split(":", 1)[1])
+    return redirect("/admin#tv", code=303)
+
+
+@app.route("/admin/update-check", methods=["POST"])
+def admin_update_check():
+    check_update()
+    return redirect("/admin#system", code=303)
+
+
+@app.route("/admin/update-now", methods=["POST"])
+def admin_update_now():
+    try:
+        subprocess.run(["systemctl", "--user", "start", "--no-block",
+                        "tvmsg-update.service"], timeout=10)
+    except Exception as e:
+        print(f"update start failed: {e}", flush=True)
+    return render_template_string(
+        REFRESH_HTML, icon=ICON,
+        msg="Updating and restarting - this page returns to admin "
+            "when the service is back.")
+
+
+@app.route("/admin/reboot", methods=["POST"])
+def admin_reboot():
+    def go():
+        time.sleep(1.5)
+        subprocess.run(["sudo", "-n", "/usr/bin/systemctl", "reboot"])
+    threading.Thread(target=go, daemon=True).start()
+    return render_template_string(
+        REFRESH_HTML, icon=ICON,
+        msg="Rebooting the Pi - back in about a minute.")
+
+
 if __name__ == "__main__":
     threading.Thread(target=ntfy_loop, daemon=True).start()
-    app.run(host="0.0.0.0", port=PORT)
+    threading.Thread(target=update_loop, daemon=True).start()
+    app.run(host="0.0.0.0", port=PORT, threaded=True)

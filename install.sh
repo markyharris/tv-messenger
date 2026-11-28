@@ -63,24 +63,38 @@ RestartSec=5
 WantedBy=default.target
 EOF
 
-ALSA_FLAG=""
-if [ -n "$HDMI_CARD" ]; then
-  ALSA_FLAG="--alsa-output-device=plughw:$HDMI_CARD,0"
-fi
-
+# NOTE: no --alsa-output-device flag for Chromium. The bench proved
+# it kills the chime outright (v0.1.3 was silent with it, while the
+# faint-but-audible v0.1.2 run used plain .asoundrc routing). Audio
+# follows the ALSA default set above (~/.asoundrc -> HDMI card).
 cat > ~/.config/systemd/user/tvmsg-kiosk.service <<EOF
 [Unit]
 Description=TV Messenger kiosk display
 After=tvmsg.service network-online.target
 
 [Service]
-ExecStart=/usr/bin/cage -- chromium --kiosk --noerrdialogs --disable-infobars --check-for-update-interval=31536000 --autoplay-policy=no-user-gesture-required $ALSA_FLAG http://127.0.0.1:8080/
+ExecStart=/usr/bin/cage -- chromium --kiosk --noerrdialogs --disable-infobars --check-for-update-interval=31536000 --autoplay-policy=no-user-gesture-required http://127.0.0.1:8080/
 Restart=always
 RestartSec=5
 
 [Install]
 WantedBy=default.target
 EOF
+
+cat > ~/.config/systemd/user/tvmsg-update.service <<EOF
+[Unit]
+Description=TV Messenger updater (git pull + restart, on demand)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/git -C $HOME/tv-messenger pull --ff-only
+ExecStart=/usr/bin/systemctl --user restart tvmsg.service tvmsg-kiosk.service
+EOF
+
+echo "== reboot permission for the admin page =="
+echo "$ME ALL=(root) NOPASSWD: /usr/bin/systemctl reboot" | sudo tee /etc/sudoers.d/tvmsg >/dev/null
+sudo chmod 440 /etc/sudoers.d/tvmsg
 
 loginctl enable-linger "$ME" || true
 systemctl --user daemon-reload
@@ -93,6 +107,6 @@ echo "Done. Service status:"
 systemctl --user --no-pager status tvmsg.service | head -5 || true
 echo
 echo "Test from this Pi:   curl -X POST localhost:8080/message -H 'Content-Type: application/json' -d '{\"text\":\"Test message\",\"sender\":\"Mark\"}'"
-echo "Admin (later phase): http://tvmsg.local:8080/admin"
+echo "Admin: http://tvmsg.local:8080/admin"
 echo "NOTE: this script assumes the repo lives at ~/tv-messenger."
 echo "Comitup (rehoming) is installed as a separate step - see SPEC.md."
