@@ -298,3 +298,11 @@ fixes, now in v0.1.2:**
   read-only overlay root (Mark to decide with fresh eyes — it
   changes how config/updates persist) and the daily heartbeat
   (needs Mark subscribed to a health topic to be useful).
+- **Remote access decision (Nov 28, 2026):** the admin page is
+  LAN-only by design (no login — never port-forward it), so from
+  Flagstaff it is unreachable once the Pi is in Peoria; ntfy remains
+  the anywhere sending path. Mark approved adding Tailscale to the
+  deploy plan: install and sign in on-site, note the 100.x address,
+  and verify the admin page loads from his phone with Wi-Fi off
+  before leaving. Documented in HOWTO section 12 + deploy checklist
+  and in the README security notes (docs commit after 1cbffba).

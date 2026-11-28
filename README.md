@@ -171,7 +171,11 @@ pre-imaged card at the house is cheap insurance for the rest.
   never commit it to a public repo — keep it in the box's local
   `config.json`, which is git-ignored.
 - The admin page has no login; it assumes a trusted home LAN, which
-  matches the family use case. Do not port-forward it.
+  matches the family use case. Do not port-forward it. For remote
+  access from your own home, put the box on your
+  [Tailscale](https://tailscale.com) network instead — the HOWTO
+  covers it — so the admin page stays reachable only from your
+  devices.
 
 ## Credits
 

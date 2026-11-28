@@ -189,12 +189,57 @@ need to redo this layer (new card, fresh image), just run
 - [ ] A message sent after you have left (the real test)
 - [ ] Her phone set up on the reply topic, if you use one
 - [ ] Topic shared with the other senders, privately
+- [ ] Tailscale installed and signed in, and the admin page opened
+      from your phone with Wi-Fi off, before you leave (section 12)
 
 Nothing about the viewer's routine changes: her remote, her stick,
 and her input all stay exactly as they were. The Pi only borrows
 the screen.
 
-## 12. Maintenance
+## 12. Remote access from anywhere: Tailscale
+
+The admin page is LAN-only on purpose — it has no login, so it must
+never face the open internet. If the box lives somewhere you do
+not, that leaves you unable to change settings or press Update now
+without a trip. The fix is Tailscale: it puts the Pi on your own
+private encrypted network (a "tailnet"), reachable only from your
+devices, with no ports opened on the viewer's router.
+
+Do this **while you are on-site** — enrolling the Pi is easiest
+standing next to it:
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up
+```
+
+`tailscale up` prints a sign-in link. Open it on your phone, sign
+in with your Tailscale account, and approve the machine. Then find
+the Pi's tailnet address:
+
+```bash
+tailscale ip -4
+```
+
+It will be a `100.x` address, and with MagicDNS the Pi is also
+reachable by name (something like `tvmsg.your-tailnet.ts.net`).
+
+**Test before you leave:** turn your phone's Wi-Fi **off** (so it
+is on cellular, truly remote) and open
+`http://<the 100.x address>:8080/admin`. The admin page should
+load. SSH works the same way from anywhere:
+`ssh tvmsg@<the 100.x address>`.
+
+Notes:
+
+- The free personal tier is plenty for this. The Pi stays signed in
+  across reboots and updates.
+- Tailscale is now the security boundary for the admin page — keep
+  your Tailscale account login strong (a passkey or two-factor).
+- If the box ever changes owners, remove it from your tailnet in
+  the Tailscale admin console first.
+
+## 13. Maintenance
 
 - **Updates:** the admin System section flags new versions; press
   **Update now**. The box pulls the code and restarts itself.
@@ -203,7 +248,7 @@ the screen.
 - **Logs if something is off:** `journalctl --user -u tvmsg.service`
   over SSH.
 
-## 13. Troubleshooting (bench-learned)
+## 14. Troubleshooting (bench-learned)
 
 | Symptom | Likely cause and fix |
 |---|---|
@@ -218,7 +263,7 @@ the screen.
 | TV will not wake for a message | CEC is off in the TV settings (step 4), or the Pi is on TV USB power that sleeps with the TV (step 1). |
 | Sender's messages all say the default name | The ntfy **Title** field was left blank — the name comes from the title (step 9). |
 
-## 14. Optional: moving the box to a new home
+## 15. Optional: moving the box to a new home
 
 The box joins the Wi-Fi it was set up on. To move it to a different
 network without a keyboard, a rehoming tool such as Comitup (a
