@@ -19,18 +19,22 @@ Set TVMSG_CEC_DRYRUN=1 to log CEC commands instead of executing them
 (bench debugging and off-device testing).
 """
 
+import io
 import json
+import math
 import os
+import struct
 import subprocess
 import threading
 import time
 import urllib.request
 import urllib.error
+import wave
 from datetime import datetime
 
-from flask import Flask, request, jsonify, render_template_string
+from flask import Flask, Response, request, jsonify, render_template_string
 
-VERSION = "0.1.0"
+VERSION = "0.1.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -45,6 +49,8 @@ DEFAULTS = {
     "wake_tv": True,             # power the TV on if it is off
     "return_to_standby": True,   # if we woke the TV, put it back to sleep
     "chime": True,               # play the chime when a message appears
+    "home_logical": 4,           # home source CEC logical address (playback 1)
+    "wake_home_on_return": True,  # poke home source awake before routing back
     "ntfy_topic": "",            # private ntfy topic; empty disables ntfy
     "ntfy_server": "https://ntfy.sh",
     "default_sender": "Mark",
@@ -106,7 +112,20 @@ class Cec:
     def take_screen(self):
         self._send("as")
 
+    def wake_home(self):
+        """Poke the home source awake with a Play keypress. A source that
+        fell asleep during the hold may be refused by the TV when we try
+        to route back to it (seen on the bench: return failed after a
+        3-minute hold with a sleeping Fire TV, worked when it was awake).
+        """
+        la = int(CFG.get("home_logical", 4))
+        self._send(f"tx 1{la:X}:44:44")  # User Control Pressed: Play
+        self._send(f"tx 1{la:X}:45")     # User Control Released
+
     def return_home(self):
+        if CFG.get("wake_home_on_return", True):
+            self.wake_home()
+            time.sleep(1.0)
         a, b = phys_bytes(CFG["pi_phys"])
         c, d = phys_bytes(CFG["home_phys"])
         self._send(f"tx 1F:80:{a:02X}:{b:02X}:{c:02X}:{d:02X}")
@@ -213,6 +232,39 @@ def ntfy_loop():
             backoff = min(backoff * 2, 300)
 
 
+def make_chime_wav():
+    """Two-tone chime (880 Hz then 1174 Hz) as WAV bytes.
+
+    Served as /chime.wav and played with an <audio> element: the bench
+    showed a WebAudio oscillator version stayed silent in kiosk Chromium
+    even with the autoplay flag, while a plain audio element is the
+    mechanism signage players rely on.
+    """
+    sr = 22050
+    notes = [(880.0, 0.0, 0.35), (1174.0, 0.22, 0.55)]
+    total_s = 0.9
+    frames = bytearray()
+    for i in range(int(sr * total_s)):
+        t = i / sr
+        v = 0.0
+        for freq, start, dur in notes:
+            lt = t - start
+            if 0.0 <= lt < dur:
+                env = min(1.0, lt / 0.02) * (1.0 - lt / dur) ** 1.5
+                v += 0.35 * env * math.sin(2.0 * math.pi * freq * lt)
+        frames += struct.pack("<h", int(max(-1.0, min(1.0, v)) * 32767))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(bytes(frames))
+    return buf.getvalue()
+
+
+CHIME_WAV = make_chime_wav()
+
+
 DISPLAY_HTML = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>TV Messenger</title>
 <style>
@@ -243,6 +295,7 @@ DISPLAY_HTML = """<!DOCTYPE html>
     <div id="text"></div>
     <div id="when"></div>
   </div>
+  <audio id="chimeEl" src="/chime.wav" preload="auto"></audio>
 <script>
 var lastReceived = "";
 function fitText(el){
@@ -253,17 +306,11 @@ function fitText(el){
   }
 }
 function chime(){
+  var a = document.getElementById('chimeEl');
   try{
-    var ctx = new (window.AudioContext||window.webkitAudioContext)();
-    [880, 1174].forEach(function(f, i){
-      var o = ctx.createOscillator(), g = ctx.createGain();
-      o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
-      var t = ctx.currentTime + i*0.25;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.4, t+0.03);
-      g.gain.exponentialRampToValueAtTime(0.0001, t+0.6);
-      o.start(t); o.stop(t+0.65);
-    });
+    a.currentTime = 0;
+    var p = a.play();
+    if(p && p.catch) p.catch(function(){});
   }catch(e){}
 }
 function tickClock(){
@@ -309,6 +356,11 @@ def display():
 @app.route("/state")
 def state():
     return jsonify(MSG.state())
+
+
+@app.route("/chime.wav")
+def chime_wav():
+    return Response(CHIME_WAV, mimetype="audio/wav")
 
 
 @app.route("/message", methods=["POST"])

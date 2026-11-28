@@ -156,6 +156,36 @@ Proven commands, all via `echo '<cmd>' | cec-client -s -d 1`:
   home physical address. The service builds this frame from config
   (`pi_phys`, `home_phys`); both addresses are per-TV config.
 
+**Nov 27, 2026 (later) — v0.1.0 installed; full cycle PASSED after three
+fixes, now in v0.1.2:**
+
+- **Kiosk crash loop:** cage as a systemd *user* service has no seat and
+  exits in ~100 ms. Fix: `seatd` (apt), `usermod -aG seat tvmsg`, reboot.
+  After that the kiosk came up unattended at boot showing the idle page.
+  install.sh now does this; first install needs the one reboot.
+- **Chime silent, part 1 (audio route):** Pi OS Lite defaults ALSA to
+  card 0 (bcm2835 headphone jack); HDMI is card 1 (`vc4hdmi`). Fix:
+  `~/.asoundrc` with `defaults.pcm.card 1` / `defaults.ctl.card 1` —
+  speaker-test tone then came out of the TV. install.sh detects the vc4
+  card number and writes this, and also passes Chromium
+  `--alsa-output-device=plughw:N,0`.
+- **Chime silent, part 2 (player):** with the route fixed, the WebAudio
+  oscillator chime in kiosk Chromium still did not sound. v0.1.2 replaces
+  it with a server-generated `/chime.wav` played by an `<audio>` element.
+  (Bench verification of the v0.1.2 chime is the next step.)
+- **Return-home is state-dependent:** the first service cycle's return
+  did not take (home source had fallen asleep during the 3-minute hold);
+  the retest with the Fire TV freshly awake returned cleanly. v0.1.2
+  pokes the home source awake before routing back: User Control Pressed
+  Play + Released to `home_logical` (config, default 4), 1 s before the
+  Routing Change frame. Gated by `wake_home_on_return` (default true).
+- **Bench trap:** a `curl -s` POST sent in the same breath as
+  `systemctl --user restart tvmsg` silently missed the restarting
+  service (connection refused, hidden by `-s`). Verify POSTs by their
+  JSON reply, not by assumption.
+- Full cycle verified end to end Nov 27 evening: takeover, huge-type
+  display, return to HDMI 1 after the hold.
+
 ## v2 ideas (not v1)
 
 - Text-to-speech read-aloud of the message (Piper) through the TV speakers.

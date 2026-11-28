@@ -9,7 +9,22 @@ ME="$(whoami)"
 
 echo "== packages =="
 sudo apt update
-sudo apt install -y cec-utils cage chromium python3-venv
+sudo apt install -y cec-utils cage chromium python3-venv seatd alsa-utils
+
+echo "== seatd (cage needs a seat; without it the kiosk crash-loops) =="
+sudo systemctl enable --now seatd
+sudo usermod -aG seat "$ME"
+echo "NOTE: if this is the first install, REBOOT once after this script"
+echo "so the seat group membership takes effect for the kiosk service."
+
+echo "== audio: default output to the HDMI card, not the headphone jack =="
+HDMI_CARD="$(aplay -l 2>/dev/null | grep -i vc4 | head -1 | sed -E 's/^card ([0-9]+).*/\1/')"
+if [ -n "$HDMI_CARD" ]; then
+  printf 'defaults.pcm.card %s\ndefaults.ctl.card %s\n' "$HDMI_CARD" "$HDMI_CARD" > ~/.asoundrc
+  echo "ALSA default set to HDMI card $HDMI_CARD (~/.asoundrc)."
+else
+  echo "No vc4 HDMI card found in aplay -l; set ~/.asoundrc manually."
+fi
 
 echo "== python venv =="
 python3 -m venv .venv
@@ -40,13 +55,18 @@ RestartSec=5
 WantedBy=default.target
 EOF
 
+ALSA_FLAG=""
+if [ -n "$HDMI_CARD" ]; then
+  ALSA_FLAG="--alsa-output-device=plughw:$HDMI_CARD,0"
+fi
+
 cat > ~/.config/systemd/user/tvmsg-kiosk.service <<EOF
 [Unit]
 Description=TV Messenger kiosk display
 After=tvmsg.service network-online.target
 
 [Service]
-ExecStart=/usr/bin/cage -- chromium --kiosk --noerrdialogs --disable-infobars --check-for-update-interval=31536000 --autoplay-policy=no-user-gesture-required http://127.0.0.1:8080/
+ExecStart=/usr/bin/cage -- chromium --kiosk --noerrdialogs --disable-infobars --check-for-update-interval=31536000 --autoplay-policy=no-user-gesture-required $ALSA_FLAG http://127.0.0.1:8080/
 Restart=always
 RestartSec=5
 
@@ -58,6 +78,7 @@ loginctl enable-linger "$ME" || true
 systemctl --user daemon-reload
 systemctl --user enable --now tvmsg.service
 systemctl --user enable --now tvmsg-kiosk.service
+systemctl --user restart tvmsg.service tvmsg-kiosk.service || true
 
 echo
 echo "Done. Service status:"
