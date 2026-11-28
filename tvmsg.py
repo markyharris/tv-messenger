@@ -34,7 +34,7 @@ from datetime import datetime
 
 from flask import Flask, Response, request, jsonify, render_template_string
 
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -233,7 +233,7 @@ def ntfy_loop():
 
 
 def make_chime_wav():
-    """Two-tone chime (880 Hz then 1174 Hz) as WAV bytes.
+    """Two climbing note pairs (784 -> 988 Hz, played twice) as WAV bytes.
 
     Served as /chime.wav and played with an <audio> element: the bench
     showed a WebAudio oscillator version stayed silent in kiosk Chromium
@@ -241,8 +241,13 @@ def make_chime_wav():
     mechanism signage players rely on.
     """
     sr = 22050
-    notes = [(880.0, 0.0, 0.35), (1174.0, 0.22, 0.55)]
-    total_s = 0.9
+    # Two climbing pairs (784 -> 988 Hz), long and near full volume:
+    # the first bench version (single short pair at 0.35 gain) was
+    # audible but far too faint and quick to alert someone across a
+    # room. This one is meant to be unmissable.
+    notes = [(784.0, 0.0, 0.55), (988.0, 0.45, 0.85),
+             (784.0, 1.45, 0.55), (988.0, 1.90, 1.10)]
+    total_s = 3.1
     frames = bytearray()
     for i in range(int(sr * total_s)):
         t = i / sr
@@ -250,8 +255,8 @@ def make_chime_wav():
         for freq, start, dur in notes:
             lt = t - start
             if 0.0 <= lt < dur:
-                env = min(1.0, lt / 0.02) * (1.0 - lt / dur) ** 1.5
-                v += 0.35 * env * math.sin(2.0 * math.pi * freq * lt)
+                env = min(1.0, lt / 0.03) * (1.0 - lt / dur) ** 0.8
+                v += 0.45 * env * math.sin(2.0 * math.pi * freq * lt)
         frames += struct.pack("<h", int(max(-1.0, min(1.0, v)) * 32767))
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
