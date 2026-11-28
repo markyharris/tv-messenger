@@ -45,7 +45,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -476,8 +476,8 @@ DISPLAY_HTML = """<!DOCTYPE html>
   #msg{height:100%;display:none;flex-direction:column;padding:4vh 5vw;
     box-sizing:border-box}
   #from{font-size:3.4vw;color:#ffb02e;margin-bottom:2.5vh}
-  #text{flex:1;display:flex;align-items:center;font-weight:bold;
-    line-height:1.25}
+  #text{flex:1;min-height:0;overflow:hidden;display:flex;
+    align-items:center;font-weight:bold;line-height:1.25}
   #when{font-size:2.2vw;color:#999;margin-top:2.5vh}
 </style></head>
 <body>
@@ -498,8 +498,8 @@ var CHIME_ON = {{ 'true' if chime else 'false' }};
 var lastReceived = "", lastChimeNonce = 0;
 function fitText(el){
   var size = 12; el.style.fontSize = size + "vw";
-  while(size > 2 && (el.scrollHeight > el.clientHeight ||
-                     el.scrollWidth > el.clientWidth)){
+  while(size > 1.2 && (el.scrollHeight > el.clientHeight ||
+                       el.scrollWidth > el.clientWidth)){
     size -= 0.5; el.style.fontSize = size + "vw";
   }
 }
