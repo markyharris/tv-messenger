@@ -279,3 +279,22 @@ fixes, now in v0.1.2:**
   layout), a zero-dimension reading skips the fit instead of
   trusting it, and every showing start re-fits, not just text
   changes. Bench verdict pending (short + long message).
+- **Stay mode verdict (Nov 28, 2026):** PASSED end to end on the
+  bench — the message held the full 30 minutes and the TV was back
+  on HDMI 1 on its own at expiry. The switched-back-mid-stay probe
+  sub-case was not exercised; the always-restore fallback covers it.
+- **Resilience pass (v0.5.0, Nov 28, 2026; Mark approved layers
+  1-3):** resilience.sh (also run at the end of install.sh) sets up
+  (1) the BCM2835 hardware watchdog via systemd
+  (RuntimeWatchdogSec=14 — under the ~15 s hardware max; longer
+  would reboot-loop) plus kernel.panic=10 for panic-reboot,
+  (2) tvmsg-health.timer every 2 min running tvmsg-health.sh, which
+  restarts tvmsg.service only after 3 consecutive failed /health
+  probes and never while a message is showing (strike counter
+  sandbox-tested with a mock systemctl), and (3) fsck.repair=yes
+  appended to the kernel cmdline so a dirty filesystem self-repairs
+  at boot instead of hanging on a prompt. Watchdog and fsck flag
+  activate on the reboot after running the script. NOT built:
+  read-only overlay root (Mark to decide with fresh eyes — it
+  changes how config/updates persist) and the daily heartbeat
+  (needs Mark subscribed to a health topic to be useful).

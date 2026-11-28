@@ -102,6 +102,9 @@ systemctl --user enable --now tvmsg.service
 systemctl --user enable --now tvmsg-kiosk.service
 systemctl --user restart tvmsg.service tvmsg-kiosk.service || true
 
+echo "== resilience (watchdog, health timer, fsck auto-repair) =="
+bash resilience.sh || echo "resilience.sh hit a problem - rerun it manually: bash resilience.sh"
+
 echo
 echo "Done. Service status:"
 systemctl --user --no-pager status tvmsg.service | head -5 || true
