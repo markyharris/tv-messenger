@@ -225,3 +225,17 @@ fixes, now in v0.1.2:**
   default. Project Finder recognizes `"device": "tv-messenger"`.
   Bench verification pending: chime loudness in the room, return lag,
   admin walk-through on the Vizio.
+- **Font auto-fit bug (Nov 28, 2026):** long messages rendered at
+  full size and overflowed — the display page's text box is a flex
+  item whose automatic minimum height let it grow past the screen, so
+  the shrink-to-fit check never saw overflow. Short bench messages
+  never triggered it; a long phone message did. Fixed v0.2.1
+  (min-height: 0 + overflow hidden on the text box, fit floor 1.2vw);
+  verified on the bench TV the same morning.
+- **ntfy replay window (v0.2.2, Nov 28, 2026):** two sends made while
+  the service was restarting for the v0.2.1 update never arrived —
+  ntfy does not replay to a fresh /json subscription. The subscriber
+  now passes since=<now-120s> on every (re)connect, dedupes by
+  message id, and drops events older than 10 minutes, so restarts
+  and network blips cannot swallow a message and old ones are never
+  re-shown. Stub-server tested (fresh/dup/stale/fresh sequence).

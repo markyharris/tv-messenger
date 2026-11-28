@@ -45,7 +45,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -301,10 +301,20 @@ def ntfy_loop():
     if not topic:
         print("ntfy disabled (no topic configured)", flush=True)
         return
-    url = f"{CFG['ntfy_server'].rstrip('/')}/{topic}/json"
     print(f"ntfy subscribing: {CFG['ntfy_server']}/{topic}", flush=True)
+    seen_ids = []          # message ids already handled (replay dedupe)
     backoff = 5
     while True:
+        # Ask ntfy to replay anything published in the last two minutes
+        # on every (re)connect: without `since`, a message sent while
+        # the service was restarting or the network was down is gone
+        # for good (seen on the bench Nov 28, 2026 - two sends during
+        # an Update-now restart never arrived). Replays are filtered
+        # by message id, and anything older than 10 minutes is dropped,
+        # so a restart never re-shows an old message.
+        since = int(time.time()) - 120
+        url = (f"{CFG['ntfy_server'].rstrip('/')}/{topic}/json"
+               f"?since={since}")
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "tvmsg"})
             with urllib.request.urlopen(req, timeout=120) as resp:
@@ -317,9 +327,18 @@ def ntfy_loop():
                         evt = json.loads(line)
                     except ValueError:
                         continue
-                    if evt.get("event") == "message":
-                        MSG.show_message(evt.get("message", ""),
-                                         evt.get("title") or None)
+                    if evt.get("event") != "message":
+                        continue
+                    mid = evt.get("id")
+                    if mid and mid in seen_ids:
+                        continue
+                    if mid:
+                        seen_ids.append(mid)
+                        del seen_ids[:-200]
+                    if time.time() - float(evt.get("time") or 0) > 600:
+                        continue
+                    MSG.show_message(evt.get("message", ""),
+                                     evt.get("title") or None)
         except (urllib.error.URLError, OSError, TimeoutError) as e:
             print(f"ntfy connection lost ({e}); retry in {backoff}s",
                   flush=True)
