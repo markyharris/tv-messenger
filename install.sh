@@ -1,5 +1,5 @@
 #!/bin/bash
-# TV Messenger installer for Raspberry Pi OS Lite (Bookworm).
+# TV Messenger installer for Raspberry Pi OS Lite (Bookworm/Trixie).
 # Run as the device user (not root):  bash install.sh
 # It installs packages, builds a venv, and registers two systemd
 # USER services (message service + kiosk). Re-running is safe.
@@ -13,7 +13,15 @@ sudo apt install -y cec-utils cage chromium python3-venv seatd alsa-utils
 
 echo "== seatd (cage needs a seat; without it the kiosk crash-loops) =="
 sudo systemctl enable --now seatd
-sudo usermod -aG seat "$ME"
+# The seatd socket group is 'seat' on some distros, '_seatd' on Debian
+# Trixie. Add the user to whichever exists; never abort the install
+# over this (an earlier version of this script died here via set -e).
+for g in seat _seatd; do
+  if getent group "$g" >/dev/null; then
+    sudo usermod -aG "$g" "$ME" || true
+    echo "Added $ME to group $g (takes effect after a reboot)."
+  fi
+done
 echo "NOTE: if this is the first install, REBOOT once after this script"
 echo "so the seat group membership takes effect for the kiosk service."
 

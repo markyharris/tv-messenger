@@ -185,6 +185,15 @@ fixes, now in v0.1.2:**
   JSON reply, not by assumption.
 - Full cycle verified end to end Nov 27 evening: takeover, huge-type
   display, return to HDMI 1 after the hold.
+- **Installer trap (same night):** the bench Pi actually runs Pi OS
+  **Trixie**, where the seatd socket group is not `seat` (Debian uses
+  `_seatd`); `usermod -aG seat` failed and `set -e` aborted install.sh
+  mid-run — after the git pull but before the service restart, leaving
+  old code running and looking like "the update broke switching" (the
+  "no switch" was compounded by the still-running earlier cycle's
+  repeat gap). install.sh now tries both group names and never aborts
+  over group membership. Lesson: steps that can legitimately differ
+  per-distro get `|| true` and a warning, not a hard exit.
 
 ## v2 ideas (not v1)
 
