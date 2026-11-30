@@ -45,7 +45,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -875,6 +875,20 @@ ADMIN_HTML = """<!DOCTYPE html>
   .ladder{display:flex;align-items:center;gap:8px;margin:6px 0}
   .ladder label{margin:0;flex:1}
   .ladder input{width:19px;height:19px}
+  #nowBox{border-radius:8px;padding:22px 18px;min-height:110px;
+    color:#fff;display:flex;flex-direction:column;justify-content:center}
+  #nowIdle{color:#999}
+  #nowFrom{font-size:1.1em;color:#ffb02e;margin-bottom:8px;
+    text-shadow:0 2px 10px rgba(0,0,0,.55)}
+  #nowTextIn{font-size:2em;font-weight:bold;line-height:1.25;
+    text-shadow:0 2px 12px rgba(0,0,0,.55);overflow-wrap:break-word}
+  #nowImg{max-width:100%;max-height:55vh;object-fit:contain;
+    display:block;margin:0 auto}
+  #nowPhotoFrom{font-size:1.1em;color:#ffb02e;margin-top:10px;
+    text-shadow:0 2px 10px rgba(0,0,0,.55)}
+  #nowCaption{font-size:1.25em;font-weight:bold;margin-top:4px;
+    text-shadow:0 2px 12px rgba(0,0,0,.55)}
+  #nowWhen{font-size:.9em;color:#bbb;margin-top:10px}
 </style></head>
 <body>
 <header>
@@ -888,6 +902,27 @@ ADMIN_HTML = """<!DOCTYPE html>
       {{ update.remote }}</b>{% endif %}</div>
   </div>
 </header>
+
+<section style="--a:#f06595" id="now">
+  <h2>Now showing</h2>
+  <div id="nowBox" style="background:{{ bg }}">
+    <div id="nowIdle">Nothing showing right now.</div>
+    <div id="nowText" style="display:none">
+      <div id="nowFrom"></div>
+      <div id="nowTextIn"></div>
+    </div>
+    <div id="nowPhoto" style="display:none">
+      <img id="nowImg" alt="">
+      <div id="nowPhotoFrom"></div>
+      <div id="nowCaption"></div>
+    </div>
+    <div id="nowWhen" style="display:none"></div>
+  </div>
+  <p class="hint">What this Pi is putting on the TV right now,
+  refreshed on its own. It mirrors the Pi's own screen: if someone
+  switches the TV to another input, this still shows what the Pi
+  is presenting on its input.</p>
+</section>
 
 <section style="--a:#ffb02e" id="send">
   <h2>Send a message</h2>
@@ -1147,6 +1182,42 @@ document.querySelectorAll('input[type=range]').forEach(function(r){
   var o = document.getElementById(r.getAttribute('data-out'));
   if(o) r.addEventListener('input', function(){ o.textContent = r.value; });
 });
+var nowPhotoSeq = 0;
+function pollNow(){
+  fetch('/state').then(function(r){return r.json()}).then(function(s){
+    var box = document.getElementById('nowBox'),
+        idle = document.getElementById('nowIdle'),
+        txt = document.getElementById('nowText'),
+        pho = document.getElementById('nowPhoto'),
+        when = document.getElementById('nowWhen');
+    if(s.bg) box.style.background = s.bg;
+    if(!s.showing){
+      idle.style.display = ''; txt.style.display = 'none';
+      pho.style.display = 'none'; when.style.display = 'none';
+      return;
+    }
+    idle.style.display = 'none'; when.style.display = '';
+    when.textContent = 'Received ' + s.received;
+    if(s.kind === 'photo'){
+      txt.style.display = 'none'; pho.style.display = '';
+      if(s.photo !== nowPhotoSeq){
+        nowPhotoSeq = s.photo;
+        document.getElementById('nowImg').src = '/photo?n=' + s.photo;
+      }
+      document.getElementById('nowPhotoFrom').textContent =
+        'Photo from ' + s.sender;
+      var cap = document.getElementById('nowCaption');
+      cap.textContent = s.text || '';
+      cap.style.display = s.text ? '' : 'none';
+    } else {
+      pho.style.display = 'none'; txt.style.display = '';
+      document.getElementById('nowFrom').textContent =
+        'Message from ' + s.sender;
+      document.getElementById('nowTextIn').textContent = s.text || '';
+    }
+  }).catch(function(){});
+}
+setInterval(pollNow, 1500); pollNow();
 </script>
 </body></html>"""
 
@@ -1233,7 +1304,7 @@ def admin():
         ADMIN_HTML, icon=ICON, cfg=CFG, version=VERSION, update=UPDATE,
         scan=SCAN_STATE["rows"], scan_at=SCAN_STATE["at"],
         methods=RETURN_METHODS, presets=CHIME_PRESETS,
-        bg_presets=BG_PRESETS, st=MSG.state())
+        bg_presets=BG_PRESETS, st=MSG.state(), bg=bg_css())
 
 
 @app.route("/admin/save", methods=["POST"])

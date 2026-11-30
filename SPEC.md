@@ -358,3 +358,28 @@ fixes, now in v0.1.2:**
   look on the real screen (letterboxing, caption size),
   chime sync with a photo, and a large phone photo's
   download time on the 3B.
+- **Now showing panel (v0.6.1, Nov 30, 2026):** the top of
+  the admin page mirrors what the Pi is presenting. A photo
+  shows as the photo itself (fetched from /photo, keyed by
+  sequence number, the way the display page does it) with
+  "Photo from {sender}" and the caption; a text message
+  shows in the TV's big-text style with "Message from
+  {sender}"; both sit over the configured background, and
+  when nothing is showing the panel reads "Nothing showing
+  right now." The panel polls /state every 1.5 s - the same
+  endpoint and interval the display page uses - and keys on
+  `showing`, so in a repeat gap (TV handed back, Pi idle)
+  it reads idle too, exactly like the Pi's own screen. It
+  is a replica of the Pi's display state, not a picture of
+  the TV: if someone switches the TV to another input, the
+  panel still shows what the Pi is presenting on its own
+  input. No cycle, chime or display-mode code touched; no
+  new config. Sandbox-tested with DRYRUN CEC and the Flask
+  test client: the panel and its poll wiring render in the
+  admin page, the /state data behind all three states
+  (idle, text showing, photo showing) checks out over HTTP,
+  and the full v0.6.0 suite passes against 0.6.1 (version
+  expectation updated) - 59 checks in all. Bench-pending:
+  the side-by-side check (send a text and a photo and watch
+  the admin panel and the real TV agree) and the panel's
+  look in a phone browser.

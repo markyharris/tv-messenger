@@ -12,8 +12,10 @@ Built for my mom, who is hard of hearing and rarely notices texts.
 Senders use the free [ntfy](https://ntfy.sh) app. There is no
 subscription, no account, and no monthly fee.
 
-Current version: **0.6.0** — photo messages are new in this
-version; see the bench log in SPEC.md for what is verified where.
+Current version: **0.6.1** — the admin page gains a "Now
+showing" panel that mirrors what is on the TV (photo messages
+arrived in 0.6.0); see the bench log in SPEC.md for what is
+verified where.
 
 ## How it works
 
@@ -67,6 +69,12 @@ ntfy app          -------->   a private    -------> long-poll subscriber
   Same chime and same display modes as text. JPEG, PNG, GIF and
   WebP show; a format the TV's browser cannot display falls back
   to a short text note, so the sender still gets through.
+- **Now showing** — the top of the admin page mirrors what is
+  on the TV right now: the current photo or the big text, with
+  the sender's name, refreshing on its own. Handy for checking
+  from another room that a message actually went up. (It mirrors
+  the Pi's own screen — if someone switches the TV to another
+  input, it still shows what the Pi is presenting on its input.)
 - **Admin page** for everything: send a test message, timing, chime,
   screen background, TV/CEC setup with a bus scan and return-method
   ladder, ntfy settings, and system actions (update, reboot). No SSH
@@ -112,6 +120,9 @@ short version:
 
 One page, sections in plain language:
 
+- **Now showing** — a live mirror of what is on the TV: the
+  current photo or message, or a "Nothing showing right now"
+  note when the Pi is idle.
 - **Send** — type a message, or upload a photo, and put it on
   the TV now.
 - **Timing** — display mode, time on screen, repeats and gap, stay

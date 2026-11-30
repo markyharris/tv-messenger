@@ -76,7 +76,10 @@ so on.
 ## 5. First configuration (admin page)
 
 Open `http://tvmsg.local:8080/admin` from any browser on the same
-network.
+network. The top of the page is the **Now showing** panel — a live
+mirror of what is on the TV (the current photo or message, or
+"Nothing showing right now"), handy for confirming from another
+room that a message went up.
 
 1. **ntfy section:** invent your topic. It must be long and random —
    it is effectively the password to the TV. A good pattern is
