@@ -45,13 +45,16 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
 PORT = int(os.environ.get("TVMSG_PORT", "8080"))
 REPO_RAW = ("https://raw.githubusercontent.com/markyharris/"
             "tv-messenger/main/tvmsg.py")
+# ntfy.sh caps attachments at 15 MB. The Pi only ever holds one
+# photo - the current one - in memory.
+MAX_PHOTO_BYTES = 15 * 1024 * 1024
 
 DEFAULTS = {
     "pi_phys": "2.0.0.0",        # this Pi's HDMI physical address (HDMI 2)
@@ -114,6 +117,22 @@ def phys_bytes(phys):
     """'2.0.0.0' -> (0x20, 0x00)"""
     p = [int(x) for x in phys.split(".")]
     return (p[0] << 4) | p[1], (p[2] << 4) | p[3]
+
+
+def sniff_image(data):
+    """MIME type for the image formats the kiosk's Chromium can
+    show, judged by magic bytes: a sender's declared type can lie,
+    and some phones produce formats a browser cannot display at
+    all (HEIC). Returns None for anything else."""
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 def parse_scan(out):
@@ -254,28 +273,25 @@ class Messenger:
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.current = None      # dict(text, sender, received, showing)
+        self.current = None      # dict(kind, text, sender, received, showing)
         self._cycle_thread = None
         self.chime_nonce = 0
         self.chime_override = None  # dict(preset, volume, scale) or None
         self.stay_deadline = None   # epoch float while a stay runs
+        self.photo_data = None      # bytes of the current photo
+        self.photo_mime = ""        # its sniffed MIME type
+        self.photo_seq = 0          # bumped per photo; the page keys on it
 
-    def show_message(self, text, sender):
-        text = (text or "").strip()
-        if not text:
-            return False
+    def _install(self, current):
+        """Make `current` what the screen shows, starting the display
+        cycle if none is running. A running cycle picks the new
+        content up at its next showing - or, in stay mode, right
+        away on screen, with the stay timer restarted."""
         with self.lock:
-            showing_now = bool(self.current and self.current["showing"])
-            self.current = {
-                "text": text,
-                "sender": sender or CFG["default_sender"],
-                "received": datetime.now().strftime("%I:%M %p"),
-                "showing": showing_now,
-            }
+            current["showing"] = bool(self.current
+                                      and self.current["showing"])
+            self.current = current
             if self._cycle_thread and self._cycle_thread.is_alive():
-                # A cycle is already running; it will pick up the new
-                # text at its next showing - or, in stay mode, right
-                # away on screen, with the stay timer restarted.
                 if CFG.get("display_mode") == "stay":
                     self.stay_deadline = (time.time()
                                           + float(CFG["stay_minutes"]) * 60)
@@ -284,6 +300,46 @@ class Messenger:
                                                   daemon=True)
             self._cycle_thread.start()
             return True
+
+    def show_message(self, text, sender):
+        text = (text or "").strip()
+        if not text:
+            return False
+        return self._install({
+            "kind": "text",
+            "text": text,
+            "sender": sender or CFG["default_sender"],
+            "received": datetime.now().strftime("%I:%M %p"),
+        })
+
+    def show_photo(self, data, caption, sender):
+        """Show a photo full-screen, with the sender name and the
+        caption along the bottom. The caption rides in the text
+        slot, so the cycle and the chime treat a photo exactly like
+        a text message. The bytes stay out of `current` (that dict
+        is JSON-serialized for /state); the display page fetches
+        them from /photo, keyed by the sequence number."""
+        if not data or len(data) > MAX_PHOTO_BYTES:
+            return False
+        mime = sniff_image(data)
+        if not mime:
+            return False
+        with self.lock:
+            self.photo_seq += 1
+            self.photo_data = data
+            self.photo_mime = mime
+            seq = self.photo_seq
+        return self._install({
+            "kind": "photo",
+            "text": (caption or "").strip(),
+            "sender": sender or CFG["default_sender"],
+            "received": datetime.now().strftime("%I:%M %p"),
+            "photo": seq,
+        })
+
+    def current_photo(self):
+        with self.lock:
+            return self.photo_data, self.photo_mime
 
     def test_chime(self, preset=None, volume=None, scale=None):
         """Ask the kiosk page to play a chime now (admin audition)."""
@@ -407,13 +463,51 @@ def ntfy_loop():
                         del seen_ids[:-200]
                     if time.time() - float(evt.get("time") or 0) > 600:
                         continue
-                    MSG.show_message(evt.get("message", ""),
-                                     evt.get("title") or None)
+                    handle_ntfy_event(evt)
         except (urllib.error.URLError, OSError, TimeoutError) as e:
             print(f"ntfy connection lost ({e}); retry in {backoff}s",
                   flush=True)
             time.sleep(backoff)
             backoff = min(backoff * 2, 300)
+
+
+def download_attachment(url):
+    """Fetch an ntfy attachment. Its URL expires, so this runs the
+    moment the event arrives. Returns the bytes, or None on any
+    failure (including over the size cap)."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "tvmsg"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = resp.read(MAX_PHOTO_BYTES + 1)
+    except (urllib.error.URLError, OSError, TimeoutError) as e:
+        print(f"ntfy attachment download failed: {e}", flush=True)
+        return None
+    if len(data) > MAX_PHOTO_BYTES:
+        print("ntfy attachment over the size cap; skipped", flush=True)
+        return None
+    return data
+
+
+def handle_ntfy_event(evt):
+    """Show one ntfy message event. A photo attachment wins: the
+    picture goes full-screen and the message body becomes its
+    caption (unless the body is just the file name, which some
+    clients send when there is no caption). Anything that cannot
+    be downloaded or is not a displayable image falls back to the
+    plain text path, so the sender still gets through."""
+    sender = evt.get("title") or None
+    body = evt.get("message", "") or ""
+    att = evt.get("attachment") or {}
+    url = att.get("url")
+    declared = (att.get("type") or "").lower()
+    if url and (not declared or declared.startswith("image/")):
+        caption = "" if body == att.get("name") else body
+        data = download_attachment(url)
+        if data is not None and MSG.show_photo(data, caption, sender):
+            return True
+        if not caption:
+            body = "A photo arrived, but this TV could not show it."
+    return MSG.show_message(body, sender)
 
 
 # Screen backgrounds: key -> (admin label, CSS background). Curated
@@ -588,6 +682,12 @@ DISPLAY_HTML = """<!DOCTYPE html>
     align-items:center}
   #textIn{width:100%;font-weight:bold;line-height:1.25;
     text-shadow:0 2px 12px rgba(0,0,0,.55)}
+  #photoWrap{flex:1;min-height:0;display:none;flex-direction:column}
+  #photoImg{flex:1;min-height:0;width:100%;object-fit:contain}
+  #photoFrom{font-size:3.4vw;color:#ffb02e;margin-top:2vh;
+    text-shadow:0 2px 10px rgba(0,0,0,.55)}
+  #photoCaption{font-size:2.8vw;font-weight:bold;margin-top:1vh;
+    text-shadow:0 2px 12px rgba(0,0,0,.55)}
   #when{font-size:2.2vw;color:#999;margin-top:2.5vh}
 </style></head>
 <body>
@@ -600,12 +700,18 @@ DISPLAY_HTML = """<!DOCTYPE html>
   <div id="msg">
     <div id="from"></div>
     <div id="text"><div id="textIn"></div></div>
+    <div id="photoWrap">
+      <img id="photoImg" alt="">
+      <div id="photoFrom"></div>
+      <div id="photoCaption"></div>
+    </div>
     <div id="when"></div>
   </div>
   <audio id="chimeEl" preload="auto"></audio>
 <script>
 var CHIME_ON = {{ 'true' if chime else 'false' }};
-var lastReceived = "", lastChimeNonce = 0, lastBg = "", wasShowing = false;
+var lastReceived = "", lastChimeNonce = 0, lastBg = "", wasShowing = false,
+    lastPhotoSeq = 0;
 function fitText(){
   // Measure the inner block against the outer box. (Measuring the
   // flex container itself was the v0.4.0 bug: its scroll size lies
@@ -659,14 +765,35 @@ function poll(){
     if(s.showing){
       var needFit = !wasShowing; wasShowing = true;
       msg.style.display = 'flex'; idle.style.display = 'none';
-      document.getElementById('from').textContent =
-        'Message from ' + s.sender;
-      var t = document.getElementById('textIn');
-      if(t.textContent !== s.text){ t.textContent = s.text; needFit = true; }
-      if(needFit) requestAnimationFrame(fitText);
+      var isPhoto = (s.kind === 'photo'),
+          fromEl = document.getElementById('from'),
+          textBox = document.getElementById('text'),
+          wrap = document.getElementById('photoWrap');
+      if(isPhoto){
+        fromEl.style.display = 'none'; textBox.style.display = 'none';
+        wrap.style.display = 'flex';
+        if(s.photo !== lastPhotoSeq){
+          lastPhotoSeq = s.photo;
+          document.getElementById('photoImg').src =
+            '/photo?n=' + s.photo;
+        }
+        document.getElementById('photoFrom').textContent =
+          'Photo from ' + s.sender;
+        var cap = document.getElementById('photoCaption');
+        cap.textContent = s.text || '';
+        cap.style.display = s.text ? 'block' : 'none';
+      } else {
+        fromEl.style.display = ''; textBox.style.display = '';
+        wrap.style.display = 'none';
+        fromEl.textContent = 'Message from ' + s.sender;
+        var t = document.getElementById('textIn');
+        if(t.textContent !== s.text){ t.textContent = s.text; needFit = true; }
+        if(needFit) requestAnimationFrame(fitText);
+      }
       document.getElementById('when').textContent = 'Received ' + s.received;
-      if(lastReceived !== s.received + s.text){
-        lastReceived = s.received + s.text;
+      var key = s.received + '|' + (isPhoto ? 'photo' + s.photo : s.text);
+      if(lastReceived !== key){
+        lastReceived = key;
         if(CHIME_ON) playSrc('/chime.wav?n=' +
                              encodeURIComponent(lastReceived));
       }
@@ -722,7 +849,8 @@ ADMIN_HTML = """<!DOCTYPE html>
     border-radius:8px;padding:14px 16px;margin-bottom:16px}
   h2{margin:0 0 10px 0;font-size:1.15em;color:var(--a)}
   label{display:block;margin:8px 0 3px 0;color:#ccc;font-size:.95em}
-  input[type=text],input[type=number]{width:100%;box-sizing:border-box;
+  input[type=text],input[type=number],input[type=file]{width:100%;
+    box-sizing:border-box;
     padding:9px;font-size:1em;border-radius:6px;border:1px solid #444;
     background:#111;color:#eee}
   .row{display:flex;align-items:center;gap:10px;margin:9px 0}
@@ -774,6 +902,22 @@ ADMIN_HTML = """<!DOCTYPE html>
   </form>
   <p class="hint">Runs the full cycle: takeover, hold, repeats, return
   home (and back to sleep if the Pi woke the TV).</p>
+  <form method="post" action="/admin/photo"
+        enctype="multipart/form-data">
+    <label>Or send a photo</label>
+    <input type="file" name="photo" accept="image/*">
+    <label>Caption (optional - shown along the bottom)</label>
+    <input type="text" name="caption" maxlength="300">
+    <label>From</label>
+    <input type="text" name="sender" value="{{ cfg.default_sender }}"
+           maxlength="40">
+    <button type="submit">Send photo to the TV</button>
+  </form>
+  <p class="hint">JPEG, PNG, GIF or WebP, up to 15 MB. The photo
+  fills the screen with the sender name and caption along the
+  bottom, with the same chime and timing as a message. From a
+  phone, attaching a photo to an ntfy message does the same
+  thing.</p>
 </section>
 
 <section style="--a:#4da3ff" id="timing">
@@ -1008,6 +1152,8 @@ document.querySelectorAll('input[type=range]').forEach(function(r){
 
 
 app = Flask(__name__)
+# A little headroom over the photo cap for the multipart framing.
+app.config["MAX_CONTENT_LENGTH"] = MAX_PHOTO_BYTES + 1024 * 1024
 SCAN_STATE = {"rows": [], "at": ""}
 
 
@@ -1047,6 +1193,15 @@ def state():
 def chime_wav():
     return Response(render_chime(_arg("p"), _arg("v"), _arg("s")),
                     mimetype="audio/wav")
+
+
+@app.route("/photo")
+def photo():
+    data, mime = MSG.current_photo()
+    if not data:
+        return Response("no photo", status=404)
+    return Response(data, mimetype=mime,
+                    headers={"Cache-Control": "no-store"})
 
 
 @app.route("/message", methods=["POST"])
@@ -1144,6 +1299,16 @@ def admin_chime():
 def admin_test_message():
     MSG.show_message(request.form.get("text") or "Test message",
                      request.form.get("sender") or None)
+    return redirect("/admin#send", code=303)
+
+
+@app.route("/admin/photo", methods=["POST"])
+def admin_photo():
+    f = request.files.get("photo")
+    if f is not None:
+        MSG.show_photo(f.read(MAX_PHOTO_BYTES + 1),
+                       request.form.get("caption", ""),
+                       request.form.get("sender") or None)
     return redirect("/admin#send", code=303)
 
 

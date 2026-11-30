@@ -12,7 +12,8 @@ Built for my mom, who is hard of hearing and rarely notices texts.
 Senders use the free [ntfy](https://ntfy.sh) app. There is no
 subscription, no account, and no monthly fee.
 
-Current version: **0.5.0** — bench-verified end to end.
+Current version: **0.6.0** — photo messages are new in this
+version; see the bench log in SPEC.md for what is verified where.
 
 ## How it works
 
@@ -60,6 +61,12 @@ ntfy app          -------->   a private    -------> long-poll subscriber
   size that fits, on curated dark backgrounds (admin-selectable)
   chosen to keep white text legible. Color emojis from the phone
   render in color.
+- **Photo messages** — attach a photo to an ntfy message (or
+  upload one from the admin page) and it fills the screen, with
+  the sender's name and an optional caption along the bottom.
+  Same chime and same display modes as text. JPEG, PNG, GIF and
+  WebP show; a format the TV's browser cannot display falls back
+  to a short text note, so the sender still gets through.
 - **Admin page** for everything: send a test message, timing, chime,
   screen background, TV/CEC setup with a bus scan and return-method
   ladder, ntfy settings, and system actions (update, reboot). No SSH
@@ -105,7 +112,8 @@ short version:
 
 One page, sections in plain language:
 
-- **Send** — type a message and put it on the TV now.
+- **Send** — type a message, or upload a photo, and put it on
+  the TV now.
 - **Timing** — display mode, time on screen, repeats and gap, stay
   timer, wake/standby behavior.
 - **Chime** — preset picker with Play buttons, volume and length.

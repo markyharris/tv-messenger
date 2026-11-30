@@ -198,7 +198,17 @@ fixes, now in v0.1.2:**
 ## v2 ideas (not v1)
 
 - Text-to-speech read-aloud of the message (Piper) through the TV speakers.
-- Photo messages (family pictures full-screen).
+- Photo messages (family pictures full-screen). **APPROVED as
+  v0.6.0 by Mark Nov 29, 2026 — queued behind the ledwall Pi
+  recovery; build once the wall is running again.** Plan: primary
+  path is the ntfy photo attachment (subscriber downloads the
+  attachment when a message carries one; senders use the same apps
+  as text — Mark's phone from anywhere, Kim via the Safari web
+  app); admin-page upload as a secondary path if cheap. Display:
+  photo full-screen with the sender name and an optional caption
+  along the bottom, same chime and the same display modes
+  (repeat / repeat_if_off / stay) as text. Bench-test in Flagstaff
+  before the Peoria deploy, like every other feature.
 - IR blaster fallback if CEC fails on her TV (JubileeTV ships one for this).
 - One Pi per additional TV, same ntfy topic with per-TV subtopics.
 - Self-hosted ntfy on the logbook frame Pi already at her house.
@@ -315,3 +325,36 @@ fixes, now in v0.1.2:**
   Screen). HOWTO section 9 now documents this. Whether her test
   notification displayed on the bench TV was not separately
   confirmed; the topic publish path from her phone is proven.
+- **Photo messages (v0.6.0, Nov 30, 2026; approved by Mark
+  Nov 29, built once the ledwall Pi was running again):** an
+  ntfy message carrying an image attachment now shows the
+  photo full-screen. The subscriber downloads the attachment
+  the moment the event arrives (ntfy attachment URLs expire),
+  the message body becomes the caption (dropped when it is
+  just the file name, which some clients send in place of a
+  caption), and the Title still sets the sender name. On
+  screen: the photo fills the display (object-fit contain
+  over the chosen background) with "Photo from {sender}" and
+  the caption along the bottom - the same chime and the same
+  three display modes as text, because the caption rides the
+  existing text slot and the cycle code is untouched. Format
+  gate is by magic bytes, not the declared type: JPEG, PNG,
+  GIF and WebP show; anything else (HEIC included) falls back
+  to the caption as a plain text message, or a short "could
+  not show it" note when there is no caption. 15 MB cap
+  (ntfy.sh's own attachment limit); the photo is held in
+  memory only and served from /photo keyed by a sequence
+  number. Secondary path: the admin Send section takes an
+  uploaded photo (multipart form, same validation), since it
+  fit the existing patterns cheaply. Sandbox-tested with
+  DRYRUN CEC, a stub attachment server and the Flask test
+  client - 50 checks: sniffing, size/format rejection,
+  /state shape, /photo bytes and headers, admin upload, the
+  ntfy paths (photo, file-name body, dead URL, HEIC,
+  non-image attachment, plain text) and a stay-mode in-place
+  photo swap with the stay timer restarted. Bench-pending on
+  the Pi and TV: a real phone photo end to end (Mark's
+  Android ntfy app and Kim's Safari web app), the photo's
+  look on the real screen (letterboxing, caption size),
+  chime sync with a photo, and a large phone photo's
+  download time on the 3B.

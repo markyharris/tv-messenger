@@ -151,6 +151,18 @@ topic can put text on the TV):
    blank title falls back to the default sender name.
 4. Send a test and watch it land on the TV.
 
+**Photos:** attach a photo to the message the same way — in the
+ntfy app (or the Safari web app on an iPhone) use the attach
+button, add a caption if you like, and keep your name in the
+Title. The photo fills the TV screen with "Photo from {Title}"
+and the caption along the bottom, with the same chime and
+timing as a text message. JPEG, PNG, GIF and WebP work. A
+format the TV's browser cannot display (some phones shoot
+HEIC) cannot be shown; the TV puts up a short note instead, so
+the sender still gets through. ntfy.sh caps attachments at
+15 MB. The admin page's Send section also accepts an uploaded
+photo from the local network.
+
 **iPhone senders:** the iOS ntfy app is receive-first. Its ⋯ menu
 offers only "Send test notification" — a canned message, with no
 way to type your own text or set the title. For real messages, open
