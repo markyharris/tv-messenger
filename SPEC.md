@@ -510,4 +510,25 @@ fixes, now in v0.1.2:**
   off (no ground); corrected, the value trace reads 1 at
   rest, 0 while held. Bench-pending: warm-restart press
   test, then Update now to 0.7.4 and a cold-boot watcher
-  check.
+  check. (All three closed the same afternoon: the press
+  test showed the "Got it!" frame and return-home, the
+  ack published and reached Mark's phone, and a cold
+  boot brought the watcher up unaided at 14:29.)
+- **Word filter (v0.7.5, Dec 1, 2026; Mark's pick -
+  star out, don't block):** shown text (message bodies
+  and photo captions) passes through censor_text() in
+  _install, the single funnel for every source (ntfy,
+  admin Send, photo upload). Built-in list of ~57 stems,
+  whole-word matching with a small suffix set (one stem
+  covers fuck/fucking/fucker); innocent containers
+  (hello, class, peacock, cocktail) verified untouched.
+  Disguises (f*ck, l33t) are deliberately out of scope -
+  a net for family slips. Config: filter_on (default
+  true) and filter_extra (comma-separated additions),
+  both in the admin ntfy section, effective on the next
+  message with no restart. A censoring install logs
+  "filter: starred bad word(s) in a text/photo". Sandbox
+  suite: 23 checks (unit, Scunthorpe set, shown-text and
+  caption flow, off switch, admin render + save) - all
+  passing. Bench-pending: Update now and a salty test
+  message.

@@ -186,6 +186,15 @@ the recipients' phones to it, and install ntfy on the owner's phone
 subscribed to just that topic. The Pi never subscribes to it, so her
 messages go to phones only and never appear on her own TV.
 
+**Word filter (v0.7.5):** message text and photo captions are
+checked against a built-in bad-word list on their way to the
+screen, and any hit is replaced with stars of the same length.
+Matching is whole-word, so "hello" and "class" pass untouched.
+It is a net for slips, not a censor — deliberate disguises
+(f*ck, l33t) get through. The admin page's ntfy section can
+turn it off and add your own words (comma separated); changes
+apply to the next message, no restart needed.
+
 ## 10. Resilience (already installed — verify it)
 
 `install.sh` ran `resilience.sh` at the end. After your reboot from

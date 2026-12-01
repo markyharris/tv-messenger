@@ -48,7 +48,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.7.4"
+VERSION = "0.7.5"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -83,6 +83,8 @@ DEFAULTS = {
                                  # (Mom -> Mark); empty disables acks
     "button_gpio": 17,           # BCM pin of the ack/dismiss button
     "button_enabled": True,      # watch the button at all
+    "filter_on": True,           # star out bad words in shown text
+    "filter_extra": "",          # extra words to star, comma separated
     "default_sender": "Mark",
     "tv_warmup_seconds": 4,      # delay after power-on before switching
 }
@@ -281,6 +283,50 @@ CEC = Cec()
 ACK_FEEDBACK_SECONDS = 3.5
 
 
+# Words starred out of shown text (v0.7.5): message bodies and
+# photo captions pass through censor_text() on their way to the
+# screen. Matching is whole-word (so "hello", "class" and
+# "peacock" are safe) with a small set of suffixes, so one stem
+# covers fuck/fucks/fucked/fucking/fucker. Deliberate disguises
+# (f*ck, l33t) are NOT caught - this is a net for slips by
+# family senders, not a censor for determined ones. The admin
+# page can add words (filter_extra) and turn the filter off.
+_BAD_WORDS = frozenset("""
+arse arsehole ass asshole bastard bitch blowjob bollocks boner
+boob bugger bullshit clit cock crap cunt damn dick dildo douche
+douchebag dyke fag faggot fuck goddamn hell homo jackass jerkoff
+jizz knob labia motherfucker muff nigger nigga piss porn prick
+pube pussy retard scrotum shit slut smegma snatch spunk tit
+tosser turd twat wank wanker whore
+""".split())
+_CENSOR_SUFFIX = r"(?:s|es|ed|ing|er|ers)?"
+_censor_cache = {}
+
+
+def _censor_re(extra):
+    words = set(_BAD_WORDS)
+    for w in re.split(r"[,\s]+", (extra or "").lower()):
+        if w:
+            words.add(w)
+    stems = "|".join(sorted((re.escape(w) for w in words),
+                            key=len, reverse=True))
+    return re.compile(r"\b(?:" + stems + r")" + _CENSOR_SUFFIX
+                      + r"\b", re.IGNORECASE)
+
+
+def censor_text(text, extra=""):
+    """Return `text` with each bad word replaced by stars of the
+    same length. Clean text comes back unchanged."""
+    if not text:
+        return text
+    rx = _censor_cache.get(extra)
+    if rx is None:
+        rx = _censor_re(extra)
+        _censor_cache.clear()
+        _censor_cache[extra] = rx
+    return rx.sub(lambda m: "*" * len(m.group(0)), text)
+
+
 class Messenger:
     """Owns the display cycle: takeover -> hold -> (gap -> show)* -> return."""
 
@@ -303,6 +349,13 @@ class Messenger:
         cycle if none is running. A running cycle picks the new
         content up at its next showing - or, in stay mode, right
         away on screen, with the stay timer restarted."""
+        if CFG.get("filter_on", True) and current.get("text"):
+            clean = censor_text(current["text"],
+                                CFG.get("filter_extra", ""))
+            if clean != current["text"]:
+                print("filter: starred bad word(s) in a "
+                      + current.get("kind", "message"), flush=True)
+                current = dict(current, text=clean)
         with self.lock:
             current["showing"] = bool(self.current
                                       and self.current["showing"])
@@ -1494,6 +1547,15 @@ ADMIN_HTML = """<!DOCTYPE html>
              {% if cfg.button_enabled %}checked{% endif %}>
       <label for="btn_en">Ack button enabled</label>
     </div>
+    <div class="ladder">
+      <input type="checkbox" name="filter_on" id="flt_on"
+             {% if cfg.filter_on %}checked{% endif %}>
+      <label for="flt_on">Star out bad words in messages and
+      photo captions</label>
+    </div>
+    <label>Extra words to star out (comma separated)</label>
+    <input type="text" name="filter_extra"
+           value="{{ cfg.filter_extra }}">
     <button type="submit">Save ntfy</button>
   </form>
   <p class="hint">In the ntfy phone app, subscribe to the topic and send
@@ -1505,6 +1567,8 @@ ADMIN_HTML = """<!DOCTYPE html>
   {% if st.last_ack %}Last ack at {{ st.last_ack }}.{% endif %}
   Button and ack-topic changes take effect after a restart
   (Update now, or reboot).</p>
+  <p class="hint">The word filter applies from the next message
+  on - no restart needed.</p>
 </section>
 
 <section style="--a:#e599f7" id="look">
@@ -1736,6 +1800,8 @@ def admin_save():
         CFG["button_gpio"] = _i(f.get("button_gpio"), 2, 27,
                                 CFG["button_gpio"])
         CFG["button_enabled"] = "button_enabled" in f
+        CFG["filter_on"] = "filter_on" in f
+        CFG["filter_extra"] = f.get("filter_extra", "").strip()
     save_config()
     return redirect("/admin#" + (section or ""), code=303)
 

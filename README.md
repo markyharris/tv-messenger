@@ -12,13 +12,14 @@ Built for my mom, who is hard of hearing and rarely notices texts.
 Senders use the free [ntfy](https://ntfy.sh) app. There is no
 subscription, no account, and no monthly fee.
 
-Current version: **0.7.4** — the ack button also survives a
-cold boot: the watcher now retries while the system hands
-the pin's files over to the gpio group (a warm start worked,
-a reboot raced it and gave up). Before that, the button
-watcher learned the kernel's renumbered GPIO numbering
-(0.7.3), the admin page shows the Pi's IP address, and
-System has a Shut down button next to Reboot.
+Current version: **0.7.5** — a word filter stars out bad
+words in messages and photo captions before they reach the
+screen (whole-word matching, so innocent words are safe;
+the admin page can add words or turn it off). Before that,
+the ack button learned to survive a cold boot (0.7.4) and
+the kernel's renumbered GPIO numbering (0.7.3), and the
+admin page shows the Pi's IP address with a Shut down
+button next to Reboot.
 Before that, a big button on the case lets the viewer say
 "I saw it": one press ends the showing early, the TV shows a
 big "Got it!" so she can see the press took, hands the TV
