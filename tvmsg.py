@@ -48,7 +48,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.7.3"
+VERSION = "0.7.4"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -624,6 +624,26 @@ def _sysfs_number(pin, root="/sys/class/gpio"):
     return pin
 
 
+SETUP_RETRY_SECONDS = 3.0
+
+
+def _open_input(base):
+    """Write direction=in and open the value file. At boot the
+    pin's files can appear a moment before udev hands them to
+    the gpio group, so a Permission denied here is retried for
+    a few seconds before it is believed."""
+    deadline = time.time() + SETUP_RETRY_SECONDS
+    while True:
+        try:
+            with open(base + "/direction", "w") as f:
+                f.write("in")
+            return open(base + "/value", "rb", buffering=0)
+        except OSError as e:
+            if e.errno != errno.EACCES or time.time() >= deadline:
+                raise
+            time.sleep(0.1)
+
+
 def _sysfs_level_fn(pin, root="/sys/class/gpio"):
     """Set up a sysfs GPIO input and return a level reader, or
     None when that is not possible. The wiring carries a hardware
@@ -635,13 +655,11 @@ def _sysfs_level_fn(pin, root="/sys/class/gpio"):
         if not os.path.exists(base):
             with open(root + "/export", "w") as f:
                 f.write(str(num))
-            for _ in range(40):   # udev settles the new node
+            for _ in range(40):   # the new node appears
                 if os.path.exists(base + "/value"):
                     break
                 time.sleep(0.05)
-        with open(base + "/direction", "w") as f:
-            f.write("in")
-        vf = open(base + "/value", "rb", buffering=0)
+        vf = _open_input(base)
     except OSError as e:
         if e.errno == errno.EACCES:
             fix = ("add the service user to the gpio group, "

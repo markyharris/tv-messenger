@@ -493,3 +493,21 @@ fixes, now in v0.1.2:**
   Update now on the Pi, watcher up, press test. (The pin
   also read 0 at rest once readable - NC-pair vs pull-up
   still to be sorted at the bench.)
+- **Button boot-race fix (v0.7.4, Dec 1, 2026; bench
+  find):** with 0.7.3 the watcher resolved sysfs 529 but
+  died at a cold boot with `Errno 13 Permission denied:
+  '.../gpio529/direction'` - it writes the direction file
+  a moment before udev hands the pin's files to the gpio
+  group. A warm service restart works; _open_input now
+  retries an EACCES for up to SETUP_RETRY_SECONDS (3 s)
+  before believing it. Sandbox suite: 6 checks (denial
+  simulated by patching the module's open - the sandbox
+  runs as root, where chmod cannot deny; a handover at
+  0.4 s is ridden out, a persistent denial gives up
+  promptly) - all passing; earlier suites pass except
+  their version pins. The same bench session closed the
+  wiring question: the button pair was one pin position
+  off (no ground); corrected, the value trace reads 1 at
+  rest, 0 while held. Bench-pending: warm-restart press
+  test, then Update now to 0.7.4 and a cold-boot watcher
+  check.

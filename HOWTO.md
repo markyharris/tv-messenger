@@ -353,8 +353,10 @@ nothing, on purpose.
 If the admin page says the button is not active, check the
 service log (`sudo journalctl _SYSTEMD_USER_UNIT=tvmsg.service`
 — Pi OS keeps one shared journal, so `journalctl --user` finds
-nothing). The button line names the fix: Errno 13 is GPIO
-permission — add the service user to the gpio group
-(`sudo usermod -aG gpio tvmsg`, then reboot). Errno 22 on a
+nothing). The button line names the fix: a persistent
+Errno 13 is GPIO permission — add the service user to the
+gpio group (`sudo usermod -aG gpio tvmsg`, then reboot).
+(An Errno 13 that only happens at boot was the udev
+handover race; 0.7.4 retries through it.) Errno 22 on a
 version before 0.7.3 was the kernel's renumbered GPIO
 interface; 0.7.3 translates the pin number, so update first.
