@@ -12,9 +12,11 @@ Built for my mom, who is hard of hearing and rarely notices texts.
 Senders use the free [ntfy](https://ntfy.sh) app. There is no
 subscription, no account, and no monthly fee.
 
-Current version: **0.6.1** — the admin page gains a "Now
-showing" panel that mirrors what is on the TV (photo messages
-arrived in 0.6.0); see the bench log in SPEC.md for what is
+Current version: **0.7.0** — a big button on the case lets
+the viewer say "I saw it": one press ends the showing early,
+hands the TV back, and posts an ack to the family's phones
+(photo messages arrived in 0.6.0, the "Now showing" admin
+panel in 0.6.1); see the bench log in SPEC.md for what is
 verified where.
 
 ## How it works
@@ -75,6 +77,13 @@ ntfy app          -------->   a private    -------> long-poll subscriber
   from another room that a message actually went up. (It mirrors
   the Pi's own screen — if someone switches the TV to another
   input, it still shows what the Pi is presenting on its input.)
+- **Ack button** — an optional big button on the case lets the
+  viewer say "I saw it." One press ends the showing early,
+  hands the TV back, and posts an ack to the family's phones
+  over the second ntfy topic ("Mom saw Mark's message: ...").
+  A remote-control relay wired in parallel across the button
+  lets her ack from a fob in her chair instead of walking to
+  the TV.
 - **Admin page** for everything: send a test message, timing, chime,
   screen background, TV/CEC setup with a bus scan and return-method
   ladder, ntfy settings, and system actions (update, reboot). No SSH
@@ -101,6 +110,9 @@ ntfy app          -------->   a private    -------> long-poll subscriber
   by Anynet+, SimpLink, BRAVIA Sync, VIERA Link, or just "CEC")
 - The viewer's normal source (streaming stick, cable box) on another
   input
+- Optional, for the ack button: a big normally-open push button and
+  a 10k resistor; add a 5 V remote-control relay (momentary mode)
+  if she should ack from her chair
 
 ## Quick start
 

@@ -287,6 +287,7 @@ Notes:
 | `git clone` fails on a fresh Lite image | git is not in Lite — `sudo apt install -y git` first (step 3). |
 | TV will not wake for a message | CEC is off in the TV settings (step 4), or the Pi is on TV USB power that sleeps with the TV (step 1). |
 | Sender's messages all say the default name | The ntfy **Title** field was left blank — the name comes from the title (step 9). |
+| Button press does nothing / admin says button not active | GPIO permission or wiring — see step 16 (gpio group; button to GPIO 17 and ground, 10k pull-up to 3.3V; relay in momentary mode). |
 
 ## 15. Optional: moving the box to a new home
 
@@ -297,3 +298,44 @@ separate step and not required for a fixed installation. At minimum,
 before unplugging at the old place, note the admin address — after
 the move, the idle screen and Project Finder are how you find it on
 the new network.
+
+## 16. Optional: the ack button (v0.7.0)
+
+A big button on the case lets the viewer say "I saw it." One press
+while a message is showing (or between its repeats) ends the
+showing early, hands the TV back, and posts an ack to the family's
+phones — "Mom saw Mark's message: ..." — over the second ntfy
+topic (the Mom-to-family one from step 9).
+
+**Wiring** (the button is a plain contact closure to ground):
+
+- Button, normally-open contacts: GPIO 17 (physical pin 11) and
+  ground (physical pin 9 — any ground pin works).
+- A 10k resistor from GPIO 17 to 3.3V (physical pin 1) as the
+  pull-up. (The software also asks for the internal pull-up, but
+  the resistor is the one that always works.)
+- Optional remote: a 5 V remote-control relay receiver, set to
+  **momentary (jog) mode**, with its normally-open contacts wired
+  across the same two points as the button — COM to ground, NO to
+  GPIO 17. A fob press is then exactly a button press. Power the
+  receiver from the Pi's 5V (physical pin 2) and ground, or its
+  own USB supply. The contacts must be dry — no voltage from the
+  relay side ever reaches the GPIO.
+
+**Setup:** admin page → **Phone sending (ntfy)** → set **Ack
+topic** to the Mom-to-family topic, leave Button GPIO at 17 and
+the button enabled, Save, then restart the service (Update now,
+or reboot). That section also reports whether the button is
+being watched and the time of the last ack.
+
+**Bench test:** send yourself a message, wait for it to appear,
+press the button. The TV should hand back within a few seconds,
+the remaining repeats should not happen, and the ack should land
+on your phone. Pressing the button with nothing showing does
+nothing, on purpose.
+
+If the admin page says the button is not active, check the
+service log (`journalctl --user -u tvmsg.service`). The usual
+cause is GPIO permission: add the service user to the gpio group
+(`sudo usermod -aG gpio tvmsg`, then reboot) and it will come up
+watching.

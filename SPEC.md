@@ -383,3 +383,44 @@ fixes, now in v0.1.2:**
   the side-by-side check (send a text and a photo and watch
   the admin panel and the real TV agree) and the panel's
   look in a phone browser.
+- **Ack button (v0.7.0, Dec 1, 2026; Mark's idea, approved
+  the same day):** a big push button on the case lets Mom
+  say "I saw it." Wiring: a normally-open button between
+  GPIO 17 (physical pin 11) and ground (pin 9), with a 10k
+  pull-up resistor from GPIO 17 to 3.3V (pin 1); the
+  software also asks pinctrl for the internal pull-up, as a
+  bonus. A remote-control relay's normally-open contacts
+  wire across the same two points (also Mark's idea), so a
+  fob press from her chair is the same signal; the relay
+  must be in momentary (jog) mode and its contacts dry.
+  One press while a message is on its cycle ends the cycle
+  early - the TV runs its normal return-home (plus standby
+  restore if the Pi woke it), remaining showings are
+  cancelled - and an ack is published to a new config key,
+  ack_topic (the Mom-to-family topic), reading e.g.
+  'Mom saw Mark's message: "..."' or 'Mom saw the photo
+  from Kim: "..."'. A press with nothing on a cycle is
+  ignored, and a new message arriving mid-cycle cancels a
+  pending dismiss, so it is never thrown away unseen.
+  Implementation: stdlib only - sysfs GPIO polled every
+  50 ms (the self-updater cannot install packages, and the
+  venv has no system site-packages, so gpiozero was never
+  an option) - with a debounced, edge-triggered watcher:
+  a press fires once, after the level is stable, and not
+  again until a stable release, so a held button or a
+  relay left in toggle mode cannot ack twice. The cycle's
+  hold, gap and stay waits moved onto a threading.Event so
+  a press lands within moments. Any GPIO failure disables
+  the button with a log line and changes nothing else.
+  Admin: ack topic, GPIO number and an enable checkbox
+  join the ntfy section, which also shows the watcher's
+  state and the last ack time; /state carries last_ack and
+  /api/status carries the button state. Sandbox suite:
+  39 checks (dismiss in hold, gap and stay modes;
+  new-message-cancels-dismiss; publish paths including
+  failure; watcher bounce, hold and re-press; admin
+  round-trip; the photo flow) - all passing. Bench-pending:
+  the physical button and relay on the real Pi (including
+  the gpio-group question - if the export is refused, the
+  log names the fix), the ack arriving on Mark's phone,
+  and the TV returning early on a press.

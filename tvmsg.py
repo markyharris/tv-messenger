@@ -45,7 +45,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -76,6 +76,10 @@ DEFAULTS = {
     "return_method": "routing_change",  # key into RETURN_METHODS
     "ntfy_topic": "",            # private ntfy topic; empty disables ntfy
     "ntfy_server": "https://ntfy.sh",
+    "ack_topic": "",             # topic the ack button reports to
+                                 # (Mom -> Mark); empty disables acks
+    "button_gpio": 17,           # BCM pin of the ack/dismiss button
+    "button_enabled": True,      # watch the button at all
     "default_sender": "Mark",
     "tv_warmup_seconds": 4,      # delay after power-on before switching
 }
@@ -275,6 +279,8 @@ class Messenger:
         self.lock = threading.Lock()
         self.current = None      # dict(kind, text, sender, received, showing)
         self._cycle_thread = None
+        self._dismiss = threading.Event()  # ack button ends the cycle
+        self.last_ack = ""       # time of the last button ack
         self.chime_nonce = 0
         self.chime_override = None  # dict(preset, volume, scale) or None
         self.stay_deadline = None   # epoch float while a stay runs
@@ -291,6 +297,11 @@ class Messenger:
             current["showing"] = bool(self.current
                                       and self.current["showing"])
             self.current = current
+            # New content cancels a pending dismiss: she has not
+            # seen this one yet. (Without this, a press during the
+            # repeat gap would end the cycle and the finally block
+            # would throw the new message away unseen.)
+            self._dismiss.clear()
             if self._cycle_thread and self._cycle_thread.is_alive():
                 if CFG.get("display_mode") == "stay":
                     self.stay_deadline = (time.time()
@@ -353,6 +364,24 @@ class Messenger:
             if self.current:
                 self.current["showing"] = flag
 
+    def dismiss(self):
+        """End the current cycle early (the ack button). Returns a
+        copy of the message that was on the cycle, or None when
+        nothing is up - a press with nothing showing is ignored.
+        The cycle thread notices the event within moments, runs
+        its normal return-home step, and skips any remaining
+        showings."""
+        with self.lock:
+            if not self.current:
+                return None
+            cur = dict(self.current)
+        self._dismiss.set()
+        return cur
+
+    def note_ack(self):
+        with self.lock:
+            self.last_ack = datetime.now().strftime("%I:%M %p")
+
     def _cycle(self):
         woke_tv = False
         quiet = False  # stay mode: she is back home; leave the TV alone
@@ -374,12 +403,20 @@ class Messenger:
                     showings = 1
                 for i in range(showings):
                     if i > 0:
-                        time.sleep(float(CFG["repeat_gap_minutes"]) * 60)
+                        # Gap between showings; a dismiss here
+                        # cancels the remaining showings.
+                        if self._dismiss.wait(
+                                float(CFG["repeat_gap_minutes"]) * 60):
+                            break
                     CEC.take_screen()
                     self._set_showing(True)
-                    time.sleep(float(CFG["hold_minutes"]) * 60)
+                    # Hold; a dismiss cuts it short and the normal
+                    # return below still runs.
+                    self._dismiss.wait(float(CFG["hold_minutes"]) * 60)
                     self._set_showing(False)
                     CEC.return_home()
+                    if self._dismiss.is_set():
+                        break
         finally:
             with self.lock:
                 self.current = None
@@ -398,12 +435,14 @@ class Messenger:
             self.stay_deadline = (time.time()
                                   + float(CFG["stay_minutes"]) * 60)
         while True:
+            if self._dismiss.is_set():
+                break
             with self.lock:
                 deadline = self.stay_deadline or 0
             remaining = deadline - time.time()
             if remaining <= 0:
                 break
-            time.sleep(min(5.0, remaining))
+            self._dismiss.wait(min(5.0, remaining))
         self._set_showing(False)
         if CEC.home_is_active():
             return True
@@ -416,10 +455,171 @@ class Messenger:
             base.setdefault("showing", False)
             base["chime_nonce"] = self.chime_nonce
             base["chime_override"] = self.chime_override
+            base["last_ack"] = self.last_ack
             return base
 
 
 MSG = Messenger()
+
+# --- The ack button (v0.7.0) -------------------------------------
+# One big button on the case (and, wired in parallel across the
+# same two points, a remote-control relay's normally-open contacts,
+# so a fob press from her chair is the same signal). One press
+# while a message is on its cycle means "I saw it": the cycle ends
+# early - the TV goes back to her program - and an ack is published
+# to the ack topic for the family to see. A press with nothing
+# showing is ignored. The button is strictly an add-on: any failure
+# (no GPIO, no permission, no library) disables it and leaves the
+# rest of the app exactly as it was. Stdlib only, via sysfs GPIO -
+# the self-updater cannot install new packages.
+
+BUTTON = {"active": False}
+
+
+def publish_ack(text):
+    """POST one ack to the ack topic. Returns True on success."""
+    topic = (CFG.get("ack_topic") or "").strip()
+    if not topic:
+        print("button: ack skipped - no ack topic configured",
+              flush=True)
+        return False
+    url = CFG["ntfy_server"].rstrip("/") + "/" + topic
+    req = urllib.request.Request(
+        url, data=text.encode("utf-8"), method="POST",
+        headers={"Title": "TV Messenger - Mom"})
+    try:
+        with urllib.request.urlopen(req, timeout=10):
+            pass
+    except Exception as e:
+        print(f"button: ack publish failed: {e}", flush=True)
+        return False
+    print(f"button: ack published: {text}", flush=True)
+    return True
+
+
+def ack_text_for(cur):
+    sender = cur.get("sender") or "someone"
+    snippet = " ".join((cur.get("text") or "").split())[:80]
+    if cur.get("kind") == "photo":
+        base = f"Mom saw the photo from {sender}"
+        return base + (f': "{snippet}"' if snippet else "")
+    return f"Mom saw {sender}'s message: \"{snippet}\""
+
+
+def on_button_press():
+    """One press: dismiss what's showing and report the ack.
+    The dismiss is set first so the TV starts back at once; the
+    ack publish (a network call) happens on its own thread."""
+    cur = MSG.dismiss()
+    if cur is None:
+        print("button: pressed with nothing showing - ignored",
+              flush=True)
+        return False
+    MSG.note_ack()
+    threading.Thread(target=publish_ack, args=(ack_text_for(cur),),
+                     daemon=True).start()
+    return True
+
+
+class ButtonWatcher:
+    """Debounced, edge-triggered watch on an active-low input.
+    level_fn() returns the raw pin level (0 = pressed). A press
+    fires once, only after the level has been stable for `stable`
+    reads, and not again until a stable release - so a held
+    button, contact bounce, or a relay left in toggle mode can
+    never ack twice. level_fn is injectable for tests."""
+
+    def __init__(self, level_fn, on_press, interval=0.05, stable=3):
+        self.level_fn = level_fn
+        self.on_press = on_press
+        self.interval = interval
+        self.stable = stable
+        self._stop = threading.Event()
+
+    def stop(self):
+        self._stop.set()
+
+    def run(self):
+        stable_level = 1       # inputs idle high (pulled up)
+        run_len = 0
+        while not self._stop.is_set():
+            try:
+                level = self.level_fn()
+            except OSError as e:
+                print(f"button: read failed ({e}); watcher stopping",
+                      flush=True)
+                return
+            if level == stable_level:
+                run_len = 0
+            else:
+                run_len += 1
+                if run_len >= self.stable:
+                    stable_level = level
+                    run_len = 0
+                    if level == 0:
+                        try:
+                            self.on_press()
+                        except Exception as e:
+                            print(f"button: handler failed: {e}",
+                                  flush=True)
+            self._stop.wait(self.interval)
+
+
+def _sysfs_level_fn(pin):
+    """Set up a sysfs GPIO input and return a level reader, or
+    None when that is not possible. The wiring carries a hardware
+    pull-up resistor; we also ask the firmware (pinctrl) to pull
+    the pin up, as a bonus - its absence is not an error."""
+    base = f"/sys/class/gpio/gpio{pin}"
+    try:
+        if not os.path.exists(base):
+            with open("/sys/class/gpio/export", "w") as f:
+                f.write(str(pin))
+            for _ in range(40):   # udev settles the new node
+                if os.path.exists(base + "/value"):
+                    break
+                time.sleep(0.05)
+        with open(base + "/direction", "w") as f:
+            f.write("in")
+        vf = open(base + "/value", "rb", buffering=0)
+    except OSError as e:
+        print(f"button: GPIO {pin} setup failed ({e}); button "
+              "disabled. Fix: add the service user to the gpio "
+              "group, then restart the service.", flush=True)
+        return None
+    try:
+        subprocess.run(["pinctrl", "set", str(pin), "ip", "pu"],
+                       capture_output=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+    def read_level():
+        vf.seek(0)
+        return 1 if vf.read(1) == b"1" else 0
+
+    return read_level
+
+
+def button_loop():
+    """Owns the button for the life of the process. Runs on its
+    own thread; returning early just means no button."""
+    if not CFG.get("button_enabled", True):
+        print("button: disabled in config", flush=True)
+        return
+    try:
+        pin = int(CFG.get("button_gpio", 17))
+    except (TypeError, ValueError):
+        pin = 17
+    if not 2 <= pin <= 27:
+        print(f"button: GPIO {pin} out of range; button disabled",
+              flush=True)
+        return
+    fn = _sysfs_level_fn(pin)
+    if fn is None:
+        return
+    BUTTON["active"] = True
+    print(f"button: watching GPIO {pin} (ack + dismiss)", flush=True)
+    ButtonWatcher(fn, on_button_press).run()
 
 
 def ntfy_loop():
@@ -1124,11 +1324,28 @@ ADMIN_HTML = """<!DOCTYPE html>
     <label>Default sender name (used when a message has no title)</label>
     <input type="text" name="default_sender"
            value="{{ cfg.default_sender }}">
+    <label>Ack topic (where the big button reports "I saw it" -
+    the Mom-to-family topic)</label>
+    <input type="text" name="ack_topic" value="{{ cfg.ack_topic }}">
+    <label>Button GPIO (BCM number, 2-27)</label>
+    <input type="text" name="button_gpio"
+           value="{{ cfg.button_gpio }}">
+    <div class="ladder">
+      <input type="checkbox" name="button_enabled" id="btn_en"
+             {% if cfg.button_enabled %}checked{% endif %}>
+      <label for="btn_en">Ack button enabled</label>
+    </div>
     <button type="submit">Save ntfy</button>
   </form>
   <p class="hint">In the ntfy phone app, subscribe to the topic and send
   a message; its title becomes the "Message from" name. A topic change
   takes effect after an Update/restart in System below.</p>
+  <p class="hint">Ack button: {% if button.active %}watching GPIO
+  {{ cfg.button_gpio }}{% else %}not active (disabled, or the GPIO
+  could not be opened - the service log says why){% endif %}.
+  {% if st.last_ack %}Last ack at {{ st.last_ack }}.{% endif %}
+  Button and ack-topic changes take effect after a restart
+  (Update now, or reboot).</p>
 </section>
 
 <section style="--a:#e599f7" id="look">
@@ -1289,6 +1506,7 @@ def api_status():
         "version": VERSION,
         "showing": MSG.state().get("showing", False),
         "ntfy": bool(CFG["ntfy_topic"]),
+        "button": BUTTON["active"],
         "update_available": UPDATE["available"],
     })
 
@@ -1304,7 +1522,8 @@ def admin():
         ADMIN_HTML, icon=ICON, cfg=CFG, version=VERSION, update=UPDATE,
         scan=SCAN_STATE["rows"], scan_at=SCAN_STATE["at"],
         methods=RETURN_METHODS, presets=CHIME_PRESETS,
-        bg_presets=BG_PRESETS, st=MSG.state(), bg=bg_css())
+        bg_presets=BG_PRESETS, st=MSG.state(), bg=bg_css(),
+        button=BUTTON)
 
 
 @app.route("/admin/save", methods=["POST"])
@@ -1344,6 +1563,10 @@ def admin_save():
                               or "https://ntfy.sh")
         CFG["default_sender"] = (f.get("default_sender", "").strip()
                                  or "Mark")
+        CFG["ack_topic"] = f.get("ack_topic", "").strip()
+        CFG["button_gpio"] = _i(f.get("button_gpio"), 2, 27,
+                                CFG["button_gpio"])
+        CFG["button_enabled"] = "button_enabled" in f
     save_config()
     return redirect("/admin#" + (section or ""), code=303)
 
@@ -1433,4 +1656,5 @@ def admin_reboot():
 if __name__ == "__main__":
     threading.Thread(target=ntfy_loop, daemon=True).start()
     threading.Thread(target=update_loop, daemon=True).start()
+    threading.Thread(target=button_loop, daemon=True).start()
     app.run(host="0.0.0.0", port=PORT, threaded=True)
