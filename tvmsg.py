@@ -28,6 +28,8 @@ Set TVMSG_CEC_DRYRUN=1 to log CEC commands instead of executing them
 (bench debugging and off-device testing).
 """
 
+import errno
+import glob
 import io
 import json
 import math
@@ -46,7 +48,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.7.2"
+VERSION = "0.7.3"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -600,16 +602,39 @@ class ButtonWatcher:
             self._stop.wait(self.interval)
 
 
-def _sysfs_level_fn(pin):
+def _sysfs_number(pin, root="/sys/class/gpio"):
+    """Translate a BCM pin number into the sysfs global number.
+
+    Kernels since about 6.6 give the SoC gpiochip a nonzero base
+    (512 on a Pi 3/4, more on a Pi 5), so BCM 17 is sysfs 529
+    there and exporting the bare 17 fails with EINVAL; older
+    kernels use base 0 and the numbers match. The SoC chip is
+    the one whose label starts with "pinctrl-"; the board's
+    other chips (firmware, expander) are not header pins. Falls
+    back to the bare pin when no such chip is found."""
+    try:
+        for chip in sorted(glob.glob(root + "/gpiochip*")):
+            with open(chip + "/label") as f:
+                label = f.read().strip()
+            if label.startswith("pinctrl-"):
+                with open(chip + "/base") as f:
+                    return int(f.read().strip()) + pin
+    except (OSError, ValueError):
+        pass
+    return pin
+
+
+def _sysfs_level_fn(pin, root="/sys/class/gpio"):
     """Set up a sysfs GPIO input and return a level reader, or
     None when that is not possible. The wiring carries a hardware
     pull-up resistor; we also ask the firmware (pinctrl) to pull
     the pin up, as a bonus - its absence is not an error."""
-    base = f"/sys/class/gpio/gpio{pin}"
+    num = _sysfs_number(pin, root)
+    base = f"{root}/gpio{num}"
     try:
         if not os.path.exists(base):
-            with open("/sys/class/gpio/export", "w") as f:
-                f.write(str(pin))
+            with open(root + "/export", "w") as f:
+                f.write(str(num))
             for _ in range(40):   # udev settles the new node
                 if os.path.exists(base + "/value"):
                     break
@@ -618,10 +643,18 @@ def _sysfs_level_fn(pin):
             f.write("in")
         vf = open(base + "/value", "rb", buffering=0)
     except OSError as e:
+        if e.errno == errno.EACCES:
+            fix = ("add the service user to the gpio group, "
+                   "then restart the service")
+        else:
+            fix = ("check the pin is free - another driver or "
+                   "an overlay may have claimed it")
         print(f"button: GPIO {pin} setup failed ({e}); button "
-              "disabled. Fix: add the service user to the gpio "
-              "group, then restart the service.", flush=True)
+              f"disabled. Fix: {fix}.", flush=True)
         return None
+    if num != pin:
+        print(f"button: GPIO {pin} is sysfs {num} on this "
+              "kernel", flush=True)
     try:
         subprocess.run(["pinctrl", "set", str(pin), "ip", "pu"],
                        capture_output=True, timeout=5)

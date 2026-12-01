@@ -472,3 +472,24 @@ fixes, now in v0.1.2:**
   two version pins. Bench-pending: the IP readout and
   a real shutdown on the Pi, the powersave fix, and
   the finder listing the box.
+- **Button GPIO numbering fix (v0.7.3, Dec 1, 2026;
+  bench find):** the first live ack-button test failed -
+  the watcher died at startup with `GPIO 17 setup failed
+  ([Errno 22] Invalid argument)`. The bench Pi's kernel
+  gives the SoC gpiochip (pinctrl-bcm2835) base 512
+  (measured on the box), so BCM 17 is sysfs 529 and
+  exporting the bare 17 is invalid. _sysfs_level_fn now
+  resolves the number through _sysfs_number (the pinctrl-
+  chip's base + the BCM pin, bare pin as fallback), and
+  the failure line's fix hint is errno-aware (13 = gpio
+  group; anything else = pin claimed). Same push corrects
+  HOWTO's log command: Pi OS keeps one shared journal, so
+  `journalctl --user` finds nothing - the working form is
+  `sudo journalctl _SYSTEMD_USER_UNIT=tvmsg.service`.
+  Sandbox suite: 11 checks (numbering on Pi 3 / Pi 5 /
+  base-0 / fallback trees, full level-fn setup against a
+  fake pre-exported pin) - all passing; the v0.7.2 suite
+  passes except its two version pins. Bench-pending:
+  Update now on the Pi, watcher up, press test. (The pin
+  also read 0 at rest once readable - NC-pair vs pull-up
+  still to be sorted at the bench.)

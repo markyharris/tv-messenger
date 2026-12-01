@@ -283,7 +283,7 @@ Notes:
   on. On a box installed before v0.7.2 the button first shows a
   one-time permission fix (two lines to run in a terminal —
   the same grant install.sh now sets up alongside reboot).
-- **Logs if something is off:** `journalctl --user -u tvmsg.service`
+- **Logs if something is off:** `sudo journalctl _SYSTEMD_USER_UNIT=tvmsg.service`
   over SSH.
 
 ## 14. Troubleshooting (bench-learned)
@@ -351,7 +351,10 @@ on your phone. Pressing the button with nothing showing does
 nothing, on purpose.
 
 If the admin page says the button is not active, check the
-service log (`journalctl --user -u tvmsg.service`). The usual
-cause is GPIO permission: add the service user to the gpio group
-(`sudo usermod -aG gpio tvmsg`, then reboot) and it will come up
-watching.
+service log (`sudo journalctl _SYSTEMD_USER_UNIT=tvmsg.service`
+— Pi OS keeps one shared journal, so `journalctl --user` finds
+nothing). The button line names the fix: Errno 13 is GPIO
+permission — add the service user to the gpio group
+(`sudo usermod -aG gpio tvmsg`, then reboot). Errno 22 on a
+version before 0.7.3 was the kernel's renumbered GPIO
+interface; 0.7.3 translates the pin number, so update first.

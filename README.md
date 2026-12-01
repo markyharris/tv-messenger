@@ -12,8 +12,12 @@ Built for my mom, who is hard of hearing and rarely notices texts.
 Senders use the free [ntfy](https://ntfy.sh) app. There is no
 subscription, no account, and no monthly fee.
 
-Current version: **0.7.2** — the admin page shows the Pi's IP
-address, and System has a Shut down button next to Reboot.
+Current version: **0.7.3** — the ack button works on current
+Pi OS kernels: their GPIO interface renumbers the pins, and
+the button watcher now translates (before this fix it failed
+at startup and the button silently did nothing). Before
+that, the admin page shows the Pi's IP address, and System
+has a Shut down button next to Reboot.
 Before that, a big button on the case lets the viewer say
 "I saw it": one press ends the showing early, the TV shows a
 big "Got it!" so she can see the press took, hands the TV
