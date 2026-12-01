@@ -45,7 +45,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -272,6 +272,12 @@ class Cec:
 CEC = Cec()
 
 
+# Seconds the "Got it!" feedback frame stays up after an ack press
+# (v0.7.1) - long enough for two display-page polls (1.5 s apart)
+# and for her to see it before the TV goes back to her program.
+ACK_FEEDBACK_SECONDS = 3.5
+
+
 class Messenger:
     """Owns the display cycle: takeover -> hold -> (gap -> show)* -> return."""
 
@@ -280,6 +286,7 @@ class Messenger:
         self.current = None      # dict(kind, text, sender, received, showing)
         self._cycle_thread = None
         self._dismiss = threading.Event()  # ack button ends the cycle
+        self.feedback_until = 0.0  # ack feedback frame deadline
         self.last_ack = ""       # time of the last button ack
         self.chime_nonce = 0
         self.chime_override = None  # dict(preset, volume, scale) or None
@@ -382,6 +389,16 @@ class Messenger:
         with self.lock:
             self.last_ack = datetime.now().strftime("%I:%M %p")
 
+    def _begin_feedback(self):
+        """Put the "Got it!" frame up (the display page keys on
+        state()["feedback"]) for ACK_FEEDBACK_SECONDS."""
+        with self.lock:
+            self.feedback_until = time.time() + ACK_FEEDBACK_SECONDS
+
+    def _end_feedback(self):
+        with self.lock:
+            self.feedback_until = 0.0
+
     def _cycle(self):
         woke_tv = False
         quiet = False  # stay mode: she is back home; leave the TV alone
@@ -413,7 +430,16 @@ class Messenger:
                     # Hold; a dismiss cuts it short and the normal
                     # return below still runs.
                     self._dismiss.wait(float(CFG["hold_minutes"]) * 60)
+                    dismissed = self._dismiss.is_set()
+                    if dismissed:
+                        # v0.7.1: show the "Got it!" frame before
+                        # handing the TV back, so she can see the
+                        # press took.
+                        self._begin_feedback()
                     self._set_showing(False)
+                    if dismissed:
+                        time.sleep(ACK_FEEDBACK_SECONDS)
+                        self._end_feedback()
                     CEC.return_home()
                     if self._dismiss.is_set():
                         break
@@ -443,9 +469,16 @@ class Messenger:
             if remaining <= 0:
                 break
             self._dismiss.wait(min(5.0, remaining))
+        dismissed = self._dismiss.is_set()
+        if dismissed:
+            self._begin_feedback()
         self._set_showing(False)
         if CEC.home_is_active():
+            self._end_feedback()
             return True
+        if dismissed:
+            time.sleep(ACK_FEEDBACK_SECONDS)
+            self._end_feedback()
         CEC.return_home()
         return False
 
@@ -456,6 +489,7 @@ class Messenger:
             base["chime_nonce"] = self.chime_nonce
             base["chime_override"] = self.chime_override
             base["last_ack"] = self.last_ack
+            base["feedback"] = time.time() < self.feedback_until
             return base
 
 
@@ -889,6 +923,13 @@ DISPLAY_HTML = """<!DOCTYPE html>
   #photoCaption{font-size:2.8vw;font-weight:bold;margin-top:1vh;
     text-shadow:0 2px 12px rgba(0,0,0,.55)}
   #when{font-size:2.2vw;color:#999;margin-top:2.5vh}
+  #ack{height:100%;display:none;flex-direction:column;align-items:center;
+    justify-content:center;text-align:center}
+  #ackCheck{font-size:15vw;color:#57d977;line-height:1;
+    text-shadow:0 2px 12px rgba(0,0,0,.55)}
+  #ackText{font-size:9vw;font-weight:bold;margin-top:2vh;
+    text-shadow:0 2px 12px rgba(0,0,0,.55)}
+  #ackSub{font-size:3vw;color:#bbb;margin-top:2.5vh}
 </style></head>
 <body>
   <div id="idle">
@@ -906,6 +947,11 @@ DISPLAY_HTML = """<!DOCTYPE html>
       <div id="photoCaption"></div>
     </div>
     <div id="when"></div>
+  </div>
+  <div id="ack">
+    <div id="ackCheck">&#10003;</div>
+    <div id="ackText">Got it!</div>
+    <div id="ackSub">Your show is coming back</div>
   </div>
   <audio id="chimeEl" preload="auto"></audio>
 <script>
@@ -949,7 +995,8 @@ setInterval(tickClock, 1000); tickClock();
 function poll(){
   fetch('/state').then(function(r){return r.json()}).then(function(s){
     var idle = document.getElementById('idle'),
-        msg = document.getElementById('msg');
+        msg = document.getElementById('msg'),
+        ack = document.getElementById('ack');
     if(s.bg && s.bg !== lastBg){
       lastBg = s.bg;
       document.body.style.background = s.bg;
@@ -962,9 +1009,14 @@ function poll(){
               '&s=' + (o.scale == null ? '' : o.scale) +
               '&n=' + s.chime_nonce);
     }
-    if(s.showing){
+    if(s.feedback){
+      wasShowing = false;
+      ack.style.display = 'flex'; msg.style.display = 'none';
+      idle.style.display = 'none';
+    } else if(s.showing){
       var needFit = !wasShowing; wasShowing = true;
       msg.style.display = 'flex'; idle.style.display = 'none';
+      ack.style.display = 'none';
       var isPhoto = (s.kind === 'photo'),
           fromEl = document.getElementById('from'),
           textBox = document.getElementById('text'),
@@ -1000,6 +1052,7 @@ function poll(){
     } else {
       wasShowing = false;
       msg.style.display = 'none'; idle.style.display = 'flex';
+      ack.style.display = 'none';
     }
   }).catch(function(){});
 }

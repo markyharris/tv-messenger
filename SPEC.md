@@ -424,3 +424,22 @@ fixes, now in v0.1.2:**
   the gpio-group question - if the export is refused, the
   log names the fix), the ack arriving on Mark's phone,
   and the TV returning early on a press.
+- **Ack feedback frame (v0.7.1, Dec 1, 2026; Mark's
+  requirement the same day):** a press must be visibly
+  confirmed on the TV itself, so she knows the switch
+  took. When a showing is ended by the button (or the
+  fob relay), the cycle now holds a big green check +
+  "Got it!" + "Your show is coming back" frame for
+  3.5 s (ACK_FEEDBACK_SECONDS - long enough for two
+  1.5 s display-page polls) before running the normal
+  return-home. /state carries a "feedback" flag; the
+  display page renders the frame ahead of both the
+  message and the idle clock. No frame for a press
+  during the repeat gap (the TV is already back on her
+  program then) or when she has already switched back
+  herself in stay mode. Sandbox suite: the 39 v0.7.0
+  checks plus 12 feedback checks (frame up on a hold
+  press and in stay mode, none on a natural cycle end
+  or a gap press, display page carries the frame) -
+  51 passing. Bench-pending: the frame's look on the
+  real TV, alongside the v0.7.0 bench items.

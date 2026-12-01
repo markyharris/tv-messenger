@@ -303,7 +303,9 @@ the new network.
 
 A big button on the case lets the viewer say "I saw it." One press
 while a message is showing (or between its repeats) ends the
-showing early, hands the TV back, and posts an ack to the family's
+showing early: the TV first shows a big green "Got it!" for a
+few seconds, so she can see the press took, then hands the TV
+back, and posts an ack to the family's
 phones — "Mom saw Mark's message: ..." — over the second ntfy
 topic (the Mom-to-family one from step 9).
 
@@ -329,7 +331,8 @@ or reboot). That section also reports whether the button is
 being watched and the time of the last ack.
 
 **Bench test:** send yourself a message, wait for it to appear,
-press the button. The TV should hand back within a few seconds,
+press the button. A big green "Got it!" should come up for a
+few seconds, then the TV should hand back,
 the remaining repeats should not happen, and the ack should land
 on your phone. Pressing the button with nothing showing does
 nothing, on purpose.
