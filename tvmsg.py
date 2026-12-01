@@ -33,6 +33,7 @@ import json
 import math
 import os
 import re
+import socket
 import struct
 import subprocess
 import threading
@@ -45,7 +46,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.7.1"
+VERSION = "0.7.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -860,6 +861,21 @@ def _vtuple(s):
         return (0,)
 
 
+def lan_ip():
+    """This Pi's LAN address, for the admin page and /api/status.
+    UDP-connect trick: nothing is sent, the kernel just reports the
+    source address it would use. '' when there is no route."""
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+        finally:
+            s.close()
+    except OSError:
+        return ""
+
+
 def check_update():
     try:
         req = urllib.request.Request(REPO_RAW,
@@ -1085,6 +1101,44 @@ setTimeout(check, 2500);
 </script>
 </body></html>"""
 
+SHUTDOWN_HTML = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>TV Messenger</title>
+<link rel="icon" href="{{ icon }}">
+<style>
+  body{font-family:Verdana,Arial,sans-serif;background:#111;color:#ddd;
+    display:flex;align-items:center;justify-content:center;height:100vh;
+    margin:0;text-align:center}
+</style></head>
+<body>
+  <div>
+    <p style="font-size:1.3em">Shutting down - the TV Messenger is
+    turning off.</p>
+    <p>To bring it back, switch the Pi's power off and on again.</p>
+  </div>
+</body></html>"""
+
+SHUTDOWN_SETUP_HTML = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>TV Messenger</title>
+<link rel="icon" href="{{ icon }}">
+<style>
+  body{font-family:Verdana,Arial,sans-serif;background:#111;color:#ddd;
+    max-width:760px;margin:40px auto;padding:0 16px}
+  pre{background:#000;padding:12px;border-radius:6px;overflow-x:auto;
+    color:#7ee787}
+  a{color:#3bc9db}
+</style></head>
+<body>
+  <p style="font-size:1.2em">Shutdown needs a one-time setup first -
+  the Pi is still on.</p>
+  <p>The admin page has permission to reboot the Pi, but not to
+  power it off. Run these two lines once in a terminal on the Pi
+  (the same permission install.sh sets up on a fresh install),
+  then press the button again:</p>
+  <pre>echo "$(whoami) ALL=(root) NOPASSWD: /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff" | sudo tee /etc/sudoers.d/tvmsg &gt;/dev/null
+sudo chmod 440 /etc/sudoers.d/tvmsg</pre>
+  <p><a href="/admin#system">Back to admin</a></p>
+</body></html>"""
+
 
 ADMIN_HTML = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>TV Messenger Admin</title>
@@ -1148,7 +1202,8 @@ ADMIN_HTML = """<!DOCTYPE html>
   <img src="{{ icon }}" alt="">
   <div>
     <h1>TV Messenger Admin</h1>
-    <div class="sub">Version {{ version }} &middot;
+    <div class="sub">Version {{ version }}
+      {% if ip %}&middot; this Pi: {{ ip }}{% endif %} &middot;
       {% if st.showing %}message showing now{% else %}idle{% endif %}
       &middot; ntfy {% if cfg.ntfy_topic %}on{% else %}off{% endif %}
       {% if update.available %}&middot; <b class="warn">update available:
@@ -1443,7 +1498,15 @@ ADMIN_HTML = """<!DOCTYPE html>
   <form method="post" action="/admin/reboot">
     <button type="submit" class="plain">Reboot the Pi</button>
   </form>
-  <p class="hint">Machine-readable status for Project Finder:
+  <form method="post" action="/admin/shutdown"
+        onsubmit="return confirm('Shut down the Pi? It stays off until someone switches its power off and on again.')">
+    <button type="submit" class="plain">Shut down the Pi</button>
+  </form>
+  <p class="hint">Shut down turns the Pi off completely - bring it
+  back by switching its power off and on.
+  {% if ip %}This Pi's admin address:
+  http://{{ ip }}:{{ port }}/admin (tvmsg.local:{{ port }} works
+  too). {% endif %}Machine-readable status for Project Finder:
   <a href="/api/status" style="color:#3bc9db">/api/status</a></p>
 </section>
 
@@ -1557,6 +1620,7 @@ def api_status():
     return jsonify({
         "device": "tv-messenger",
         "version": VERSION,
+        "ip": lan_ip(),
         "showing": MSG.state().get("showing", False),
         "ntfy": bool(CFG["ntfy_topic"]),
         "button": BUTTON["active"],
@@ -1572,7 +1636,8 @@ def health():
 @app.route("/admin")
 def admin():
     return render_template_string(
-        ADMIN_HTML, icon=ICON, cfg=CFG, version=VERSION, update=UPDATE,
+        ADMIN_HTML, icon=ICON, cfg=CFG, version=VERSION, ip=lan_ip(),
+        port=PORT, update=UPDATE,
         scan=SCAN_STATE["rows"], scan_at=SCAN_STATE["at"],
         methods=RETURN_METHODS, presets=CHIME_PRESETS,
         bg_presets=BG_PRESETS, st=MSG.state(), bg=bg_css(),
@@ -1704,6 +1769,27 @@ def admin_reboot():
     return render_template_string(
         REFRESH_HTML, icon=ICON,
         msg="Rebooting the Pi - back in about a minute.")
+
+
+@app.route("/admin/shutdown", methods=["POST"])
+def admin_shutdown():
+    # The sudoers grant for poweroff is separate from reboot's; on a
+    # Pi installed before v0.7.2 it is missing, so check first and
+    # show the one-time fix instead of claiming a shutdown that
+    # will not happen.
+    try:
+        allowed = subprocess.run(
+            ["sudo", "-n", "-l", "/usr/bin/systemctl", "poweroff"],
+            capture_output=True, timeout=10).returncode == 0
+    except Exception:
+        allowed = False
+    if not allowed:
+        return render_template_string(SHUTDOWN_SETUP_HTML, icon=ICON)
+    def go():
+        time.sleep(1.5)
+        subprocess.run(["sudo", "-n", "/usr/bin/systemctl", "poweroff"])
+    threading.Thread(target=go, daemon=True).start()
+    return render_template_string(SHUTDOWN_HTML, icon=ICON)
 
 
 if __name__ == "__main__":

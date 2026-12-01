@@ -443,3 +443,32 @@ fixes, now in v0.1.2:**
   or a gap press, display page carries the frame) -
   51 passing. Bench-pending: the frame's look on the
   real TV, alongside the v0.7.0 bench items.
+- **Admin IP + shutdown (v0.7.2, Dec 1, 2026; Mark's
+  request):** the admin page header shows the Pi's LAN
+  address (lan_ip() - the UDP-connect trick, no traffic
+  sent; also carried in /api/status as "ip", and the
+  System section spells out the full admin URL), and
+  System gains a Shut down button beside Reboot, behind
+  a confirm prompt - it is the one admin action that
+  cannot be undone from the couch, since the Pi stays
+  off until its power is cycled. The route checks the
+  sudoers grant first (`sudo -n -l ... poweroff`): a Pi
+  installed before v0.7.2 holds only the reboot grant,
+  so rather than claim a shutdown that will not happen,
+  it shows the one-time two-line fix. install.sh now
+  grants reboot and poweroff together. Same session:
+  Project Finder did not list this Pi at all. Leading
+  diagnosis: Wi-Fi power saving - its first ping reply
+  took 610 ms against 5-25 ms for the rest, and the
+  finder's single 0.6 s connect probe can time out
+  before a sleeping radio wakes. The finder now tries
+  each port twice (0.3 s pause between tries); the
+  Pi-side fix is the standing one, powersave off on the
+  Wi-Fi profile (HOWTO §13). Sandbox suite: 22 checks
+  (IP in the header, /api/status and the System address
+  line; shutdown in both grant states - setup page and
+  no attempt without the grant, poweroff issued with
+  it) - all passing; the v0.7.0 suite passes except its
+  two version pins. Bench-pending: the IP readout and
+  a real shutdown on the Pi, the powersave fix, and
+  the finder listing the box.

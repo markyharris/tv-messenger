@@ -12,13 +12,14 @@ Built for my mom, who is hard of hearing and rarely notices texts.
 Senders use the free [ntfy](https://ntfy.sh) app. There is no
 subscription, no account, and no monthly fee.
 
-Current version: **0.7.1** — a big button on the case lets
-the viewer say "I saw it": one press ends the showing early,
-the TV shows a big "Got it!" so she can see the press took,
-hands the TV back, and posts an ack to the family's phones
-(photo messages arrived in 0.6.0, the "Now showing" admin
-panel in 0.6.1); see the bench log in SPEC.md for what is
-verified where.
+Current version: **0.7.2** — the admin page shows the Pi's IP
+address, and System has a Shut down button next to Reboot.
+Before that, a big button on the case lets the viewer say
+"I saw it": one press ends the showing early, the TV shows a
+big "Got it!" so she can see the press took, hands the TV
+back, and posts an ack to the family's phones (photo messages
+arrived in 0.6.0, the "Now showing" admin panel in 0.6.1);
+see the bench log in SPEC.md for what is verified where.
 
 ## How it works
 
@@ -148,8 +149,8 @@ One page, sections in plain language:
   each and save the one your TV obeys).
 - **Look** — screen background.
 - **ntfy** — server and topic.
-- **System** — version, update check and Update now, reboot, and the
-  Project Finder fingerprint details.
+- **System** — version, update check and Update now, reboot,
+  shut down, and the Project Finder fingerprint details.
 
 ## CEC notes (the part that varies by TV)
 

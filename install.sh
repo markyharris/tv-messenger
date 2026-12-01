@@ -92,8 +92,8 @@ ExecStart=-/usr/bin/git -C $HOME/tv-messenger pull --ff-only
 ExecStart=/usr/bin/systemctl --user restart tvmsg.service tvmsg-kiosk.service
 EOF
 
-echo "== reboot permission for the admin page =="
-echo "$ME ALL=(root) NOPASSWD: /usr/bin/systemctl reboot" | sudo tee /etc/sudoers.d/tvmsg >/dev/null
+echo "== reboot + shutdown permission for the admin page =="
+echo "$ME ALL=(root) NOPASSWD: /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff" | sudo tee /etc/sudoers.d/tvmsg >/dev/null
 sudo chmod 440 /etc/sudoers.d/tvmsg
 
 loginctl enable-linger "$ME" || true

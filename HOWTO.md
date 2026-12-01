@@ -269,7 +269,20 @@ Notes:
 - **Updates:** the admin System section flags new versions; press
   **Update now**. The box pulls the code and restarts itself.
 - **Finding the box:** it serves a Project Finder fingerprint at
-  `/api/status`, and the idle screen shows its admin address.
+  `/api/status`, the idle screen shows its admin address, and
+  the admin page header shows the Pi's IP address. If Project
+  Finder does not list it, check Wi-Fi power saving:
+  `iwconfig wlan0` saying `Power Management:on` means the radio
+  can sleep through the finder's first probe. Turn it off for
+  good with `sudo nmcli connection modify preconfigured
+  802-11-wireless.powersave 2` (use your connection's name if
+  it differs) and for right now with
+  `sudo iwconfig wlan0 power off`.
+- **Shut down:** System → **Shut down the Pi** powers the box
+  off completely; bring it back by switching its power off and
+  on. On a box installed before v0.7.2 the button first shows a
+  one-time permission fix (two lines to run in a terminal —
+  the same grant install.sh now sets up alongside reboot).
 - **Logs if something is off:** `journalctl --user -u tvmsg.service`
   over SSH.
 
