@@ -10,6 +10,48 @@ Everything here was learned on a real bench build; the
 troubleshooting section at the end is the list of things that
 actually went wrong, so you can skip them.
 
+## Quick Build
+
+The whole deployment in one pass, for a standard build on a home
+network. Every step here has a full section of its own below —
+this is the short path through them. Builders who want the
+details (and the reasons) should follow the numbered sections
+instead; nothing about the manual path changes.
+
+1. **Image the card** (section 2): Raspberry Pi OS Lite 64-bit,
+   with the hostname `tvmsg`, your username and password, your
+   Wi-Fi, and SSH enabled, all set in the Imager.
+2. **Install everything** (section 3): SSH in and run
+
+   ```bash
+   sudo apt install -y git
+   git clone https://github.com/markyharris/tv-messenger.git ~/tv-messenger
+   cd ~/tv-messenger
+   bash install.sh
+   sudo reboot
+   ```
+
+   `install.sh` does the packages, the services, the resilience
+   layers (section 10), and Comitup rehoming (section 15) in one
+   run. The late steps warn instead of aborting if they hit a
+   problem — the box still works; just rerun that one script
+   (`bash resilience.sh` or `bash comitup.sh`) and carry on.
+3. **Turn on CEC** on the TV (section 4) — Anynet+, SimpLink,
+   BRAVIA Sync, or whatever your brand calls it.
+4. **Configure** (sections 5–8): open
+   `http://tvmsg.local:8080/admin`, set the ntfy topic, set the
+   two HDMI physical addresses, run the CEC bus scan, run the
+   return-method ladder and save the winner, and pick a chime
+   with the viewer in the room.
+5. **Set up the senders** (section 9): the ntfy app on each
+   phone, subscribed to the topic, names in the Title field.
+   iPhone senders compose in the Safari web app — the iOS app
+   cannot.
+6. **Before you call it done:** send a test message and watch
+   the full cycle, enroll Tailscale if the box will live away
+   from you (section 12), and rehearse the Comitup hotspot once
+   (section 15) so a future move needs no keyboard.
+
 ## 1. What you need
 
 - Raspberry Pi 3, 4, or 5, with its proper wall power supply

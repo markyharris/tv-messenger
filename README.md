@@ -210,6 +210,8 @@ pre-imaged card at the house is cheap insurance for the rest.
   default, and the resilience pass.
 - `resilience.sh` — watchdog, health timer, fsck flag (also run by
   the installer; safe to re-run).
+- `comitup.sh` — installs Comitup rehoming and names its setup
+  hotspot (also run by the installer; safe to re-run).
 - `tvmsg-health.sh` — the health probe used by the timer.
 - `config.json.example` — every setting with defaults.
 - `SPEC.md` — design notes and the full bench log.

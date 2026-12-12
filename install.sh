@@ -105,6 +105,9 @@ systemctl --user restart tvmsg.service tvmsg-kiosk.service || true
 echo "== resilience (watchdog, health timer, fsck auto-repair) =="
 bash resilience.sh || echo "resilience.sh hit a problem - rerun it manually: bash resilience.sh"
 
+echo "== rehoming (Comitup setup hotspot, for a future move) =="
+bash comitup.sh || echo "comitup.sh hit a problem - rerun it manually: bash comitup.sh"
+
 echo
 echo "Done. Service status:"
 systemctl --user --no-pager status tvmsg.service | head -5 || true
@@ -112,4 +115,3 @@ echo
 echo "Test from this Pi:   curl -X POST localhost:8080/message -H 'Content-Type: application/json' -d '{\"text\":\"Test message\",\"sender\":\"Mark\"}'"
 echo "Admin: http://tvmsg.local:8080/admin"
 echo "NOTE: this script assumes the repo lives at ~/tv-messenger."
-echo "Comitup (rehoming) is installed as a separate step - see SPEC.md."
