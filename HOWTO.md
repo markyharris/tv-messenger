@@ -49,8 +49,9 @@ instead; nothing about the manual path changes.
    cannot.
 6. **Before you call it done:** send a test message and watch
    the full cycle, enroll Tailscale if the box will live away
-   from you (section 12), and rehearse the Comitup hotspot once
-   (section 15) so a future move needs no keyboard.
+   from you (section 12 — one script: `bash tailscale.sh`), and
+   rehearse the Comitup hotspot once (section 15) so a future
+   move needs no keyboard.
 
 ## 1. What you need
 
@@ -284,7 +285,13 @@ private encrypted network (a "tailnet"), reachable only from your
 devices, with no ports opened on the viewer's router.
 
 Do this **while you are on-site** — enrolling the Pi is easiest
-standing next to it:
+standing next to it.
+
+The scripted way is one command: `bash tailscale.sh` installs
+Tailscale if needed, starts the enrollment, waits while you
+approve the machine, and prints the tailnet address and the
+admin-page test at the end. The commands below are the same
+steps by hand:
 
 ```bash
 curl -fsSL https://tailscale.com/install.sh | sh

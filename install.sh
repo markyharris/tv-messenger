@@ -115,3 +115,6 @@ echo
 echo "Test from this Pi:   curl -X POST localhost:8080/message -H 'Content-Type: application/json' -d '{\"text\":\"Test message\",\"sender\":\"Mark\"}'"
 echo "Admin: http://tvmsg.local:8080/admin"
 echo "NOTE: this script assumes the repo lives at ~/tv-messenger."
+echo "Remote access (optional): run  bash tailscale.sh  to enroll this"
+echo "box in your Tailscale network. It needs your account sign-in,"
+echo "so it is a deliberate step, not part of the automatic install."
