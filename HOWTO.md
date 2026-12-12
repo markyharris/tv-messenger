@@ -39,8 +39,9 @@ instead; nothing about the manual path changes.
 3. **Turn on CEC** on the TV (section 4) — Anynet+, SimpLink,
    BRAVIA Sync, or whatever your brand calls it.
 4. **Configure** (sections 5–8): open
-   `http://tvmsg.local:8080/admin`, set the ntfy topic, set the
-   two HDMI physical addresses, run the CEC bus scan, run the
+   `http://tvmsg.local:8080/admin`, note the ntfy topic (the
+   installer generated and printed one; section 5), set the two
+   HDMI physical addresses, run the CEC bus scan, run the
    return-method ladder and save the winner, and pick a chime
    with the viewer in the room.
 5. **Set up the senders** (section 9): the ntfy app on each
@@ -124,11 +125,13 @@ mirror of what is on the TV (the current photo or message, or
 "Nothing showing right now"), handy for confirming from another
 room that a message went up.
 
-1. **ntfy section:** invent your topic. It must be long and random —
-   it is effectively the password to the TV. A good pattern is
-   `tvmsg-` plus 20 random hex characters; on any Linux box,
-   `echo tvmsg-$(openssl rand -hex 10)` makes one. Paste it in and
-   save. **Keep it private and never put it in a public place.**
+1. **ntfy section:** check the topic. On a scripted install,
+   `install.sh` already generated a random one (`tvmsg-` plus 20
+   hex characters), printed it once during the install, and saved
+   it here — keep it, or replace it with your own and save. By
+   hand: invent a long random topic; it is effectively the
+   password to the TV. `echo tvmsg-$(openssl rand -hex 10)` makes
+   one. **Keep it private and never put it in a public place.**
 2. **TV Setup section:** set the Pi's physical address and the home
    source's physical address to match your inputs, and save.
 3. Run the **CEC bus scan** on the same section — it lists what the

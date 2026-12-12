@@ -41,9 +41,45 @@ python3 -m venv .venv
 echo "== config =="
 if [ ! -f config.json ]; then
   cp config.json.example config.json
-  echo "Created config.json from the example - EDIT IT (ntfy topic,"
-  echo "physical addresses) before relying on the service."
+  echo "Created config.json from the example."
 fi
+# A config with an empty ntfy_topic runs with ntfy DISABLED - a
+# silent box that never shows a message. If the topic is empty,
+# generate the random one here and print it once: the topic is
+# the password to the TV, so it is born on this box and never
+# lives in the repo. An existing topic is left alone and is
+# never printed.
+TOPIC="$(python3 - <<'PYEOF'
+import json, secrets
+try:
+    cfg = json.load(open("config.json"))
+except Exception:
+    print("ERROR")
+    raise SystemExit
+if (cfg.get("ntfy_topic") or "").strip():
+    print("SET")
+else:
+    topic = "tvmsg-" + secrets.token_hex(10)
+    cfg["ntfy_topic"] = topic
+    json.dump(cfg, open("config.json", "w"), indent=2, sort_keys=True)
+    print(topic)
+PYEOF
+)"
+if [ "$TOPIC" = "SET" ]; then
+  echo "ntfy topic already set in config.json - leaving it as is."
+elif [ "$TOPIC" = "ERROR" ]; then
+  echo "WARNING: could not read config.json - set the ntfy topic"
+  echo "by hand in the admin page before relying on the service."
+else
+  echo
+  echo "  *** Your ntfy topic: $TOPIC"
+  echo "  *** Write it down. Senders subscribe to it in the ntfy"
+  echo "  *** app, and it is the password to this TV. It is saved"
+  echo "  *** in config.json and shown in the admin page too."
+  echo
+fi
+echo "Still to set before relying on the service: the HDMI physical"
+echo "addresses for your TV (admin page, TV Setup section)."
 
 echo "== systemd user services =="
 mkdir -p ~/.config/systemd/user
