@@ -225,6 +225,8 @@ need to redo this layer (new card, fresh image), just run
 - [ ] Topic shared with the other senders, privately
 - [ ] Tailscale installed and signed in, and the admin page opened
       from your phone with Wi-Fi off, before you leave (section 12)
+- [ ] Comitup installed and its setup hotspot rehearsed once at
+      home (section 15)
 
 Nothing about the viewer's routine changes: her remote, her stick,
 and her input all stay exactly as they were. The Pi only borrows
@@ -311,15 +313,203 @@ Notes:
 | Sender's messages all say the default name | The ntfy **Title** field was left blank — the name comes from the title (step 9). |
 | Button press does nothing / admin says button not active | GPIO permission or wiring — see step 16 (gpio group; button to GPIO 17 and ground, 10k pull-up to 3.3V; relay in momentary mode). |
 
-## 15. Optional: moving the box to a new home
+## 15. Moving the box to a new home (Comitup rehoming)
 
-The box joins the Wi-Fi it was set up on. To move it to a different
-network without a keyboard, a rehoming tool such as Comitup (a
-captive-portal join flow) can be installed alongside; it is a
-separate step and not required for a fixed installation. At minimum,
-before unplugging at the old place, note the admin address — after
-the move, the idle screen and Project Finder are how you find it on
-the new network.
+The box joins the Wi-Fi it was set up on. Move it to a different
+house — or the same house with a new router or a renamed network —
+and it has no way onto the new Wi-Fi, while the new Wi-Fi is the
+only way to reach it. **Comitup** breaks that circle. It is a
+small service that watches the box's connection:
+
+- If the box boots and gets onto a known network, Comitup does
+  nothing. You will never notice it.
+- If it cannot connect — new house, new router, renamed network —
+  after a few minutes of trying it gives up gracefully and
+  becomes a Wi-Fi hotspot itself, with a setup web page. You
+  join that hotspot from a phone, pick the new network from a
+  list, and type its password. The box joins, the hotspot
+  disappears, and everything else (ntfy topics, TV settings,
+  Tailscale) is exactly as it was.
+
+No keyboard, no monitor, no SSH session on a network that no
+longer exists. This was installed and rehearsed end to end on the
+original box (Debian Trixie, Comitup 1.43-1, December 2026) — the
+steps below are the ones that worked, including the two surprises.
+
+### Install it (do this while the box is somewhere friendly)
+
+You need a command line. SSH is fine if the box is on a network
+you can reach. If it is not, plug in a keyboard and use the box's
+own console: from the clock screen, **Ctrl+Alt+F3** switches to a
+text login (on a Logitech K400 the top row is media keys — hold
+**Fn** as well: Ctrl+Alt+Fn+F3). Log in as `tvmsg`.
+**Ctrl+Alt+F1** takes you back to the clock screen afterward;
+the kiosk keeps running the whole time.
+
+```bash
+sudo apt update
+apt-cache policy comitup
+sudo apt install -y comitup
+```
+
+Check the `Candidate:` line from the middle command before
+installing — on Trixie it should offer Comitup from the Debian
+repo (1.43-1 at the time of writing). There is nothing to
+configure for the basic install and nothing else to upgrade
+alongside it; if `apt` mentions a long list of upgradable
+packages, ignore them — they are not part of this.
+
+Verify the service:
+
+```bash
+systemctl is-enabled comitup
+systemctl status comitup --no-pager
+```
+
+The first should print `enabled`, the second `active (running)`.
+In the status log you may see `dnsmasq` start and then exit a few
+seconds later — that is Comitup checking, finding the box already
+connected, and standing down. It is the correct behavior, not an
+error.
+
+### Name the hotspot
+
+Out of the box the hotspot is called `comitup-<number>`. Give it
+a name you will recognize at a glance in a crowded list of a
+stranger's neighborhood networks:
+
+```bash
+grep -n "^ap_name" /etc/comitup.conf
+```
+
+If that prints nothing (the usual case — every line in the file
+ships commented out), set the name and restart the service:
+
+```bash
+echo "ap_name: TVMsg-Setup" | sudo tee -a /etc/comitup.conf
+sudo systemctl restart comitup
+```
+
+Pick your own name if you prefer; the rest of this section uses
+`TVMsg-Setup`, which is what the original box broadcasts. The
+hotspot's saved profile shows up in `nmcli connection show` as
+`TVMsg-Setup-0000`. (A leftover profile named
+`comitup-<number>-0000`, from before the name was set, is
+harmless.)
+
+Reboot once and confirm a normal boot is undisturbed — clock
+screen back, and over SSH:
+
+```bash
+hostname -I
+systemctl is-active comitup
+```
+
+You should see the usual LAN address and `active`.
+
+### Rehearse it before you need it
+
+Do this once, at home, where a mistake costs nothing. The point
+is to watch the box fail to connect, fall back to its hotspot,
+and join again through the portal — the exact flow you will use
+at the new house.
+
+**The surprise:** setting the saved connection's autoconnect to
+"no" does *not* force hotspot mode. Comitup tries the saved
+networks itself when it starts, autoconnect flag or not, so the
+box simply joins anyway. The reliable way to rehearse is to
+delete the saved profile for the network you are on. Nothing is
+lost — the portal join below recreates it — but you do need to
+know that network's Wi-Fi password, because you will type it
+into the portal.
+
+```bash
+nmcli connection show
+sudo nmcli connection delete "Home WiFi"
+sudo reboot
+```
+
+Use your own network's name from the first command's list, and
+match it character for character — spaces in a network name
+count (a missing space in a two-word name once kept another Pi
+in the same house off its network for a day).
+
+Then wait. The hotspot is not instant: Comitup spends the first
+few minutes after boot trying to connect, so give it a full
+**3–4 minutes** before you go looking. When it gives up,
+`TVMsg-Setup` appears in your phone's Wi-Fi list.
+
+1. Join `TVMsg-Setup` from the phone. The phone will warn that
+   the network has no internet and ask whether to stay
+   connected — say **stay connected**, or it will quietly hop
+   back to a network that has internet and the portal will
+   never load.
+2. The setup page should pop up by itself. If it does not, open
+   the browser and go to **http://10.41.0.1** — spelled with
+   `http`, not `https`. Field note: the first browser attempt
+   came up blank on the original box; opening the page from the
+   phone's **"Sign in to Wi-Fi network"** notification (or
+   simply reloading) worked, and the portal itself was fine.
+3. The page lists the networks the box can hear. Pick yours,
+   type its password, and press Connect.
+4. The hotspot disappears as the box joins. Your phone falls
+   back to the house Wi-Fi on its own.
+
+Verify the rebuild over SSH:
+
+```bash
+nmcli connection show
+nmcli connection show "Home WiFi" | grep -i autoconnect
+hostname -I
+systemctl is-active comitup
+```
+
+The network's profile is back in the list (a new UUID is normal —
+it is a fresh profile), `connection.autoconnect:` says `yes`,
+the box has its LAN address, and Comitup is `active`. The
+rehearsal is complete, and the box is back to booting straight
+onto the network with no help.
+
+### Using it for real
+
+At the new house: plug the box into the TV and wall power, wait
+the same 3–4 minutes, and join `TVMsg-Setup` from your phone.
+The portal lists what the box can hear *there*; pick the new
+network, type its password, done. Before you leave, also do the
+two follow-ups a fresh join needs:
+
+- **Wi-Fi power saving:** the portal creates a brand-new
+  connection profile, and the power-saving fix in section 13 was
+  applied to the old one. Re-apply it to the new profile (its
+  name is the network's name):
+  `sudo nmcli connection modify "<network name>" 802-11-wireless.powersave 2`
+- **Admin address:** once the box is on the new network, the idle
+  screen and Project Finder show where it lives now, and
+  Tailscale (section 12) reaches it as before.
+
+### Limits and gotchas
+
+- **Comitup fixes joining, not a dead radio.** The Pi 3 hears
+  2.4 GHz only. If the new router's 2.4 GHz band is not actually
+  broadcasting, the network simply never appears in the portal's
+  list, and nothing on the Pi can change that — the fix has to
+  happen on the router. This is not hypothetical: the original
+  install met a gateway whose admin panel showed its 2.4 GHz
+  network "Enabled" with broadcast on, while a phone Wi-Fi
+  analyzer next to it could hear fifteen neighboring networks
+  and not that one, even after a gateway reboot. Check with a
+  Wi-Fi analyzer app before blaming the box.
+- **The hotspot is open** (no password) in the default setup. It
+  exists only while the box has no network, and joining it
+  reaches only the setup page — but do the setup promptly
+  rather than leaving it broadcasting.
+- **Passwords live on the box.** A network joined through the
+  portal is stored as an ordinary NetworkManager profile, like
+  any other saved Wi-Fi.
+- **Ethernet counts as connected.** If the box ever has a live
+  Ethernet cable plugged in, Comitup is satisfied and no hotspot
+  appears — unplug the cable if you are trying to force hotspot
+  mode.
 
 ## 16. Optional: the ack button (v0.7.0)
 

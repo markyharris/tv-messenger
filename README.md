@@ -100,6 +100,13 @@ ntfy app          -------->   a private    -------> long-poll subscriber
   needed after install.
 - **Self-updating** — the box checks GitHub for newer code and flags
   it; updating is one button press in the admin page.
+- **Rehoming without a keyboard** — if the box boots somewhere it
+  cannot join a known Wi-Fi (new house, new router, renamed
+  network), it broadcasts its own setup hotspot: join it from a
+  phone, pick the new network from a list, type the password, and
+  the box is home. Powered by Comitup; the install and a full
+  rehearsal are HOWTO section 15, verified end to end on the
+  original box.
 - **Self-healing** — a hardware watchdog reboots a frozen Pi, a
   health timer restarts a wedged service (never mid-message), and
   the filesystem auto-repairs at boot instead of hanging on a prompt.
@@ -137,6 +144,9 @@ short version:
    HDMI addresses for your setup, run the CEC ladder, pick a chime.
 5. Install the ntfy app on each sender's phone, subscribe them to
    the topic, and send a test.
+6. Recommended: install Comitup (HOWTO section 15) so the box can
+   move to a new house or network later with no keyboard or
+   monitor — it sets itself up from your phone.
 
 ## The admin page
 
@@ -217,6 +227,10 @@ pre-imaged card at the house is cheap insurance for the rest.
   [Tailscale](https://tailscale.com) network instead — the HOWTO
   covers it — so the admin page stays reachable only from your
   devices.
+- The Comitup setup hotspot (HOWTO section 15) is an open network
+  while it exists — but it exists only while the box has no other
+  network at all, and it serves only the setup page. Complete a
+  setup promptly rather than leaving it broadcasting.
 
 ## Credits
 
