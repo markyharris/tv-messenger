@@ -140,8 +140,8 @@ short version:
 2. `sudo apt install -y git` (Lite does not ship git), clone this
    repo to `~/tv-messenger`.
 3. Run `bash install.sh`, reboot once.
-4. Open `http://tvmsg.local:8080/admin`, confirm the ntfy topic
-   (the installer generated a random one and printed it), set the
+4. Open `http://tvmsg.local:8080/admin`, confirm the ntfy topics
+   (the installer generated random ones and printed them), set the
    HDMI addresses for your setup, run the CEC ladder, pick a chime.
 5. Install the ntfy app on each sender's phone, subscribe them to
    the topic, and send a test.

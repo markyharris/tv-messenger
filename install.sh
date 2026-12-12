@@ -43,43 +43,88 @@ if [ ! -f config.json ]; then
   cp config.json.example config.json
   echo "Created config.json from the example."
 fi
-# A config with an empty ntfy_topic runs with ntfy DISABLED - a
-# silent box that never shows a message. If the topic is empty,
-# generate the random one here and print it once: the topic is
-# the password to the TV, so it is born on this box and never
-# lives in the repo. An existing topic is left alone and is
-# never printed.
-TOPIC="$(python3 - <<'PYEOF'
+# Empty topics fail SILENTLY: an empty ntfy_topic runs the
+# service with ntfy disabled (a box that never shows a message),
+# and an empty ack_topic makes the button's "I saw it" report a
+# no-op. So any topic still empty gets a random one generated
+# here and printed once: the topics are the password to the TV,
+# born on this box and never stored in the repo. A topic that
+# is already set is left alone and never printed.
+TOPICS="$(python3 - <<'PYEOF'
 import json, secrets
 try:
     cfg = json.load(open("config.json"))
 except Exception:
     print("ERROR")
+    print("ERROR")
     raise SystemExit
+changed = False
 if (cfg.get("ntfy_topic") or "").strip():
     print("SET")
 else:
-    topic = "tvmsg-" + secrets.token_hex(10)
-    cfg["ntfy_topic"] = topic
+    t = "tvmsg-" + secrets.token_hex(10)
+    cfg["ntfy_topic"] = t
+    changed = True
+    print(t)
+if (cfg.get("ack_topic") or "").strip():
+    print("SET")
+else:
+    t = "tvmsg-mom-" + secrets.token_hex(10)
+    cfg["ack_topic"] = t
+    changed = True
+    print(t)
+if changed:
     json.dump(cfg, open("config.json", "w"), indent=2, sort_keys=True)
-    print(topic)
 PYEOF
 )"
-if [ "$TOPIC" = "SET" ]; then
-  echo "ntfy topic already set in config.json - leaving it as is."
-elif [ "$TOPIC" = "ERROR" ]; then
-  echo "WARNING: could not read config.json - set the ntfy topic"
+NTFY_LINE="$(printf '%s\n' "$TOPICS" | sed -n '1p')"
+ACK_LINE="$(printf '%s\n' "$TOPICS" | sed -n '2p')"
+if [ "$NTFY_LINE" = "ERROR" ]; then
+  echo "WARNING: could not read config.json - set the ntfy topics"
   echo "by hand in the admin page before relying on the service."
+elif [ "$NTFY_LINE" = "SET" ] && [ "$ACK_LINE" = "SET" ]; then
+  echo "ntfy topics already set in config.json - leaving them."
 else
   echo
-  echo "  *** Your ntfy topic: $TOPIC"
-  echo "  *** Write it down. Senders subscribe to it in the ntfy"
-  echo "  *** app, and it is the password to this TV. It is saved"
-  echo "  *** in config.json and shown in the admin page too."
+  if [ "$NTFY_LINE" != "SET" ]; then
+    echo "  *** Message topic (senders post to this one):"
+    echo "  ***   $NTFY_LINE"
+  fi
+  if [ "$ACK_LINE" != "SET" ]; then
+    echo "  *** Ack topic (family subscribes for button reports):"
+    echo "  ***   $ACK_LINE"
+  fi
+  echo "  *** Write down any topic printed above and keep them"
+  echo "  *** somewhere safe. The message topic is the password"
+  echo "  *** to this TV. Both are saved in config.json and"
+  echo "  *** shown in the admin page too."
   echo
 fi
 echo "Still to set before relying on the service: the HDMI physical"
 echo "addresses for your TV (admin page, TV Setup section)."
+
+echo "== wifi power saving =="
+# Pi Wi-Fi power saving causes latency stalls, timeouts, and a
+# box that is hard to reach - turn it off on every saved Wi-Fi
+# profile (802-11-wireless.powersave 2 = disable). Takes effect
+# the next time each connection comes up. A box on Ethernet has
+# no Wi-Fi profiles and skips this. Profiles created later (a
+# Comitup portal join at a new house) start with power saving
+# on again - HOWTO.md section 15 has the one command for them.
+if command -v nmcli >/dev/null 2>&1; then
+  nmcli -t -f NAME,TYPE connection show | while IFS=: read -r cname ctype; do
+    if [ "$ctype" = "802-11-wireless" ]; then
+      if sudo nmcli connection modify "$cname" 802-11-wireless.powersave 2; then
+        echo "power saving off: $cname"
+      else
+        echo "WARNING: could not update profile: $cname"
+      fi
+    fi
+  done
+else
+  echo "NetworkManager not found - if this box uses Wi-Fi, set"
+  echo "power saving off by hand (HOWTO.md section 13)."
+fi
 
 echo "== systemd user services =="
 mkdir -p ~/.config/systemd/user

@@ -77,10 +77,17 @@ instead; nothing about the manual path changes.
    - Hostname: `tvmsg`
    - Username: `tvmsg`, with a password you keep
    - Your Wi-Fi name and password
+   - Time zone and keyboard layout: the viewer's — the idle
+     screen is a clock, and it shows whatever time zone the
+     box is in
    - Enable SSH
 3. Write the card, put it in the Pi, plug the Pi into the TV's spare
    HDMI input and into wall power, and turn the TV on once so the Pi
    is discovered on the CEC bus.
+
+If Wi-Fi refuses to come up on the first boot, check the WLAN
+country (raspi-config → Localisation Options): an unset
+regulatory domain can keep the radio off entirely.
 
 From here on, everything is over SSH or the admin web page — the Pi
 never needs a keyboard again.
@@ -116,6 +123,17 @@ note which input the streaming stick uses (usually HDMI 1) and which
 one the Pi is on (HDMI 2 here) — the admin page wants those as
 *physical addresses*: HDMI 1 is `1.0.0.0`, HDMI 2 is `2.0.0.0`, and
 so on.
+
+While you are in the TV's menus, also turn **off** any setting
+that lets a source device power the TV down, or that powers
+the TV off along with the source — on Samsung TVs this is
+Anynet+ **Auto Turn Off → No**; other brands bury it as device
+power control or similar. The Pi manages the TV's power itself
+(that is the whole product); if the TV also tries to
+power-manage on its own, the two fight, and the TV ends up off
+when a message should be showing. (Field note: a Samsung
+LN40C530 needed exactly this setting changed before the
+hands-off cycle would run.)
 
 ## 5. First configuration (admin page)
 
@@ -258,17 +276,23 @@ need to redo this layer (new card, fresh image), just run
 ## 11. Deploy checklist (at the viewer's home)
 
 - [ ] CEC enabled in her TV's settings
-- [ ] Pi on a free input, wall power (not TV USB)
+- [ ] Pi on a free input, wall power (not TV USB), and not on a
+      switched outlet or power strip that gets turned off at
+      night
 - [ ] Physical addresses set for *her* inputs (they may differ from
       your bench)
 - [ ] Return-method ladder run on *her* TV; winner saved
 - [ ] Chime picked with her in the room, at her real volume
 - [ ] Display mode chosen for her habits
+- [ ] Clock on the idle screen showing her correct local time
+      (the time zone was set at imaging, section 2)
 - [ ] A message sent from your phone, from somewhere else in the
       house — full cycle watched once
 - [ ] A message sent after you have left (the real test)
 - [ ] Her phone set up on the reply topic, if you use one
 - [ ] Topic shared with the other senders, privately
+- [ ] Both topics copied somewhere safe (a password manager) —
+      if the SD card dies, the copies in config.json die with it
 - [ ] Tailscale installed and signed in, and the admin page opened
       from your phone with Wi-Fi off, before you leave (section 12)
 - [ ] Comitup installed and its setup hotspot rehearsed once at
@@ -340,7 +364,11 @@ Notes:
   good with `sudo nmcli connection modify preconfigured
   802-11-wireless.powersave 2` (use your connection's name if
   it differs) and for right now with
-  `sudo iwconfig wlan0 power off`.
+  `sudo iwconfig wlan0 power off`. The installer already sets
+  the permanent form on every Wi-Fi profile that exists at
+  install time; a profile created later (a Comitup portal
+  join) starts with power saving on again — see the last
+  bullet of section 15.
 - **Shut down:** System → **Shut down the Pi** powers the box
   off completely; bring it back by switching its power off and
   on. On a box installed before v0.7.2 the button first shows a
@@ -562,6 +590,13 @@ two follow-ups a fresh join needs:
   Ethernet cable plugged in, Comitup is satisfied and no hotspot
   appears — unplug the cable if you are trying to force hotspot
   mode.
+- **A portal-joined profile starts with Wi-Fi power saving
+  on,** which makes the box sluggish and hard to reach
+  (section 13). After a real join, turn it off for the new
+  profile: `sudo nmcli connection modify "Home WiFi"
+  802-11-wireless.powersave 2` (using the network name you
+  just joined). The installer sets this for the profiles that
+  exist at install time; portal-created ones are on you.
 
 ## 16. Optional: the ack button (v0.7.0)
 
@@ -588,10 +623,14 @@ topic (the Mom-to-family one from step 9).
   own USB supply. The contacts must be dry — no voltage from the
   relay side ever reaches the GPIO.
 
-**Setup:** admin page → **Phone sending (ntfy)** → set **Ack
-topic** to the Mom-to-family topic, leave Button GPIO at 17 and
-the button enabled, Save, then restart the service (Update now,
-or reboot). That section also reports whether the button is
+**Setup:** admin page → **Phone sending (ntfy)** → check the
+**Ack topic** field. On a scripted install the installer
+already generated the Mom-to-family topic and filled it in —
+an empty Ack topic doesn't error, the button press is silently
+skipped, which is why the installer fills it in. Otherwise set
+**Ack topic** to the Mom-to-family topic yourself. Leave
+Button GPIO at 17 and the button enabled, Save, then restart
+the service (Update now, or reboot). That section also reports whether the button is
 being watched and the time of the last ack.
 
 **Bench test:** send yourself a message, wait for it to appear,
