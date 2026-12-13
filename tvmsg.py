@@ -48,7 +48,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.7.9"
+VERSION = "0.7.10"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -1516,16 +1516,38 @@ ADMIN_HTML = """<!DOCTYPE html>
 
 <details class="sec" style="--a:#3bc9db" id="ntfy">
   <summary><h2>Phone sending (ntfy)</h2></summary>
+  <p class="hint">How the family sends messages: each person puts
+  the free <b>ntfy</b> app on their phone and subscribes to this
+  box's topic - the topic is the address and the password in one.
+  To subscribe: install ntfy (Play Store or App Store), open it,
+  tap + (Subscribe to topic), type the topic below exactly, and
+  tap Subscribe. From then on, sending is like texting: open the
+  topic in the app, type, send - it lands on the TV, and a photo
+  attaches the same way. One iPhone catch: the iOS app can
+  subscribe and read, but it cannot compose a message, so on an
+  iPhone send from the browser instead - open ntfy.sh followed by
+  / and the topic name in Safari and type there. Subscribe to the
+  Ack topic below as well if you want Mom's "I saw it" button
+  presses to reach your phone.</p>
   <form method="post" action="/admin/save">
     <input type="hidden" name="section" value="ntfy">
     <label>Topic (the family secret - anyone who knows it can send and
     read)</label>
     <input type="text" name="ntfy_topic" value="{{ cfg.ntfy_topic }}">
+    <p class="hint">Share it like a password: anyone who knows it
+    can put a message on the TV and read what others send. A topic
+    change takes effect after an Update/restart in System
+    below.</p>
     <label>Server</label>
     <input type="text" name="ntfy_server" value="{{ cfg.ntfy_server }}">
+    <p class="hint">The public ntfy.sh server is right for almost
+    everyone. Each phone's app must use this same server.</p>
     <label>Default sender name (used when a message has no title)</label>
     <input type="text" name="default_sender"
            value="{{ cfg.default_sender }}">
+    <p class="hint">When you send from the app, the message's title
+    becomes the "Message from" name on the TV; this default covers
+    messages sent without a title.</p>
     <label>Ack topic (where the big button reports "I saw it" -
     the Mom-to-family topic)</label>
     <input type="text" name="ack_topic" value="{{ cfg.ack_topic }}">
@@ -1537,6 +1559,12 @@ ADMIN_HTML = """<!DOCTYPE html>
              {% if cfg.button_enabled %}checked{% endif %}>
       <label for="btn_en">Ack button enabled</label>
     </div>
+    <p class="hint">Ack button: {% if button.active %}watching GPIO
+    {{ cfg.button_gpio }}{% else %}not active (disabled, or the GPIO
+    could not be opened - the service log says why){% endif %}.
+    {% if st.last_ack %}Last ack at {{ st.last_ack }}.{% endif %}
+    Button and ack-topic changes take effect after a restart
+    (Update now, or reboot).</p>
     <div class="ladder">
       <input type="checkbox" name="filter_on" id="flt_on"
              {% if cfg.filter_on %}checked{% endif %}>
@@ -1546,19 +1574,10 @@ ADMIN_HTML = """<!DOCTYPE html>
     <label>Extra words to star out (comma separated)</label>
     <input type="text" name="filter_extra"
            value="{{ cfg.filter_extra }}">
+    <p class="hint">The word filter applies from the next message
+    on - no restart needed.</p>
     <button type="submit">Save ntfy</button>
   </form>
-  <p class="hint">In the ntfy phone app, subscribe to the topic and send
-  a message; its title becomes the "Message from" name. A topic change
-  takes effect after an Update/restart in System below.</p>
-  <p class="hint">Ack button: {% if button.active %}watching GPIO
-  {{ cfg.button_gpio }}{% else %}not active (disabled, or the GPIO
-  could not be opened - the service log says why){% endif %}.
-  {% if st.last_ack %}Last ack at {{ st.last_ack }}.{% endif %}
-  Button and ack-topic changes take effect after a restart
-  (Update now, or reboot).</p>
-  <p class="hint">The word filter applies from the next message
-  on - no restart needed.</p>
 </details>
 
 <details class="sec" style="--a:#51cf66" id="chime">
