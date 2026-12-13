@@ -48,7 +48,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.7.5"
+VERSION = "0.7.6"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -980,6 +980,31 @@ def lan_ip():
         return ""
 
 
+_SSID_CACHE = {"ssid": "", "at": 0.0}
+
+
+def wifi_ssid():
+    """The SSID this Pi is currently joined to ('' when not on Wi-Fi).
+    Asked of NetworkManager; cached 30 s because the display page
+    polls /state every 1.5 s and this shells out."""
+    now = time.time()
+    if now - _SSID_CACHE["at"] < 30:
+        return _SSID_CACHE["ssid"]
+    ssid = ""
+    try:
+        out = subprocess.run(
+            ["nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi"],
+            capture_output=True, text=True, timeout=5).stdout
+        for line in out.splitlines():
+            if line.startswith("yes:"):
+                ssid = line[4:].strip()
+                break
+    except Exception:
+        ssid = ""
+    _SSID_CACHE.update(ssid=ssid, at=now)
+    return ssid
+
+
 def check_update():
     try:
         req = urllib.request.Request(REPO_RAW,
@@ -1056,7 +1081,7 @@ DISPLAY_HTML = """<!DOCTYPE html>
     <div id="clock">--:--</div>
     <div id="date"></div>
     <div class="note">No new messages</div>
-    <div class="admin">Admin: http://tvmsg.local:8080/admin</div>
+    <div class="admin" id="adminLine">Admin: http://tvmsg.local:8080/admin</div>
   </div>
   <div id="msg">
     <div id="from"></div>
@@ -1120,6 +1145,13 @@ function poll(){
     if(s.bg && s.bg !== lastBg){
       lastBg = s.bg;
       document.body.style.background = s.bg;
+    }
+    var al = document.getElementById('adminLine');
+    if(al && s.ip){
+      var at = 'Admin: http://' + s.ip + ':' + (s.port || 8080) +
+               '/admin';
+      if(s.ssid) at += '  ·  Wi-Fi: ' + s.ssid;
+      if(al.textContent !== at) al.textContent = at;
     }
     if(CHIME_ON && s.chime_nonce && s.chime_nonce !== lastChimeNonce){
       lastChimeNonce = s.chime_nonce;
@@ -1705,6 +1737,9 @@ def display():
 def state():
     st = MSG.state()
     st["bg"] = bg_css()
+    st["ip"] = lan_ip()
+    st["ssid"] = wifi_ssid()
+    st["port"] = PORT
     return jsonify(st)
 
 
@@ -1736,6 +1771,7 @@ def api_status():
         "device": "tv-messenger",
         "version": VERSION,
         "ip": lan_ip(),
+        "ssid": wifi_ssid(),
         "showing": MSG.state().get("showing", False),
         "ntfy": bool(CFG["ntfy_topic"]),
         "button": BUTTON["active"],
