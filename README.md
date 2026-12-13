@@ -27,6 +27,25 @@ back, and posts an ack to the family's phones (photo messages
 arrived in 0.6.0, the "Now showing" admin panel in 0.6.1);
 see the bench log in SPEC.md for what is verified where.
 
+## What it looks like
+
+Between messages, the idle screen is a quiet clock — the admin
+address is shown so anyone standing at the TV can find the
+settings page:
+
+![The idle clock screen](docs/images/clock.jpg)
+
+A text message takes the whole screen, in type sized to fill it:
+
+![A text message on the TV](docs/images/message.jpg)
+
+A photo message shows the photo with the sender and the caption:
+
+![A photo message on the TV](docs/images/photo-message.jpg)
+
+(The screens are the box's own display page, rendered; the
+family in the photo is generated, not real people.)
+
 ## How it works
 
 ```

@@ -157,6 +157,8 @@ room that a message went up.
 4. Try the **Take screen** test button: the TV should switch to the
    Pi's input (you will see a clock and "No new messages").
 
+   ![The idle clock screen](docs/images/clock.jpg)
+
 ## 6. Find your TV's return method (the ladder)
 
 Taking the screen is standardized; giving it back is not. The TV
@@ -218,6 +220,8 @@ topic can put text on the TV):
    blank title falls back to the default sender name.
 4. Send a test and watch it land on the TV.
 
+   ![A text message on the TV](docs/images/message.jpg)
+
 **Photos:** attach a photo to the message the same way — in the
 ntfy app (or the Safari web app on an iPhone) use the attach
 button, add a caption if you like, and keep your name in the
@@ -229,6 +233,8 @@ HEIC) cannot be shown; the TV puts up a short note instead, so
 the sender still gets through. ntfy.sh caps attachments at
 15 MB. The admin page's Send section also accepts an uploaded
 photo from the local network.
+
+![A photo message on the TV](docs/images/photo-message.jpg)
 
 **iPhone senders:** the iOS ntfy app is receive-first. Its ⋯ menu
 offers only "Send test notification" — a canned message, with no
