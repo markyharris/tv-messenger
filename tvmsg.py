@@ -48,7 +48,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.7.7"
+VERSION = "0.7.8"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -1288,11 +1288,17 @@ ADMIN_HTML = """<!DOCTYPE html>
   h1{font-size:1.45em;margin:0}
   .sub{color:#aaa;font-size:.9em;margin-top:3px}
   .warn{color:#ffb02e}
-  section{background:#1e1e1e;border-left:6px solid var(--a,#888);
+  section,details.sec{background:#1e1e1e;border-left:6px solid var(--a,#888);
     border-radius:8px;padding:14px 16px;margin-bottom:16px}
   h2{margin:0 0 10px 0;font-size:1.15em;color:var(--a)}
   h3{margin:18px 0 4px 0;font-size:1.02em;color:#eee;
     border-top:1px solid #333;padding-top:12px}
+  details.sec summary{cursor:pointer;list-style:none}
+  details.sec summary::-webkit-details-marker{display:none}
+  details.sec summary h2{display:inline}
+  details.sec summary::after{content:"\u25b8";float:right;color:var(--a,#888)}
+  details.sec[open ] summary::after{content:"\u25be"}
+  details.sec[open ] summary{margin-bottom:10px}
   label{display:block;margin:8px 0 3px 0;color:#ccc;font-size:.95em}
   input[type=text],input[type=number],input[type=file]{width:100%;
     box-sizing:border-box;
@@ -1349,8 +1355,8 @@ ADMIN_HTML = """<!DOCTYPE html>
   </div>
 </header>
 
-<section style="--a:#f06595" id="now">
-  <h2>Now showing</h2>
+<details class="sec" style="--a:#f06595" id="now">
+  <summary><h2>Now showing</h2></summary>
   <div id="nowBox" style="background:{{ bg }}">
     <div id="nowIdle">Nothing showing right now.</div>
     <div id="nowText" style="display:none">
@@ -1368,7 +1374,7 @@ ADMIN_HTML = """<!DOCTYPE html>
   refreshed on its own. It mirrors the Pi's own screen: if someone
   switches the TV to another input, this still shows what the Pi
   is presenting on its input.</p>
-</section>
+</details>
 
 <section style="--a:#ffb02e" id="send">
   <h2>Send a message</h2>
@@ -1401,8 +1407,8 @@ ADMIN_HTML = """<!DOCTYPE html>
   thing.</p>
 </section>
 
-<section style="--a:#4da3ff" id="timing">
-  <h2>Message timing</h2>
+<details class="sec" style="--a:#4da3ff" id="timing">
+  <summary><h2>Message timing</h2></summary>
   <form method="post" action="/admin/save">
     <input type="hidden" name="section" value="timing">
     <label>Display mode</label>
@@ -1455,10 +1461,10 @@ ADMIN_HTML = """<!DOCTYPE html>
       Pi woke it)</label></div>
     <button type="submit">Save timing</button>
   </form>
-</section>
+</details>
 
-<section style="--a:#51cf66" id="chime">
-  <h2>Chime</h2>
+<details class="sec" style="--a:#51cf66" id="chime">
+  <summary><h2>Chime</h2></summary>
   <form method="post" action="/admin/chime">
     <div class="check"><input type="checkbox" name="chime" id="chimeOn"
       {% if cfg.chime %}checked{% endif %}>
@@ -1492,10 +1498,10 @@ ADMIN_HTML = """<!DOCTYPE html>
   comes out of the TV speakers only while the TV is showing this Pi -
   use TV Setup's Step 2 (Take screen) first, then Play. Low, long sounds
   carry best for hearing loss.</p>
-</section>
+</details>
 
-<section style="--a:#b197fc" id="tv">
-  <h2>TV Setup (CEC)</h2>
+<details class="sec" style="--a:#b197fc" id="tv">
+  <summary><h2>TV Setup (CEC)</h2></summary>
   <p class="hint">CEC is how this Pi talks to the TV over the HDMI
   cable: switch to me, switch back, power on, power off. Every TV
   model speaks a slightly different dialect, so a new TV is set up
@@ -1603,10 +1609,10 @@ ADMIN_HTML = """<!DOCTYPE html>
       switch back, so leave this on unless it causes trouble.</label></div>
     <button type="submit">Save return method</button>
   </form>
-</section>
+</details>
 
-<section style="--a:#3bc9db" id="ntfy">
-  <h2>Phone sending (ntfy)</h2>
+<details class="sec" style="--a:#3bc9db" id="ntfy">
+  <summary><h2>Phone sending (ntfy)</h2></summary>
   <form method="post" action="/admin/save">
     <input type="hidden" name="section" value="ntfy">
     <label>Topic (the family secret - anyone who knows it can send and
@@ -1650,10 +1656,10 @@ ADMIN_HTML = """<!DOCTYPE html>
   (Update now, or reboot).</p>
   <p class="hint">The word filter applies from the next message
   on - no restart needed.</p>
-</section>
+</details>
 
-<section style="--a:#e599f7" id="look">
-  <h2>Look</h2>
+<details class="sec" style="--a:#e599f7" id="look">
+  <summary><h2>Look</h2></summary>
   <form method="post" action="/admin/save">
     <input type="hidden" name="section" value="look">
     <label>Screen background (changes on the TV within a couple of
@@ -1674,10 +1680,10 @@ ADMIN_HTML = """<!DOCTYPE html>
   <p class="hint">Emojis in a message (from the phone keyboard) show
   on the TV in color. The backgrounds are all dark on purpose, so the
   big white text stays easy to read.</p>
-</section>
+</details>
 
-<section style="--a:#ff8787" id="system">
-  <h2>System</h2>
+<details class="sec" style="--a:#ff8787" id="system"{% if update.available %} open{% endif %}>
+  <summary><h2>System</h2></summary>
   <p>Version {{ version }}.
   {% if update.available %} <b class="warn">Update available:
   {{ update.remote }}</b> (checked {{ update.checked }}).
@@ -1704,7 +1710,7 @@ ADMIN_HTML = """<!DOCTYPE html>
   http://{{ ip }}:{{ port }}/admin (tvmsg.local:{{ port }} works
   too). {% endif %}Machine-readable status for Project Finder:
   <a href="/api/status" style="color:#3bc9db">/api/status</a></p>
-</section>
+</details>
 
 <script>
 document.querySelectorAll('input[type=range]').forEach(function(r){
@@ -1747,6 +1753,12 @@ function pollNow(){
   }).catch(function(){});
 }
 setInterval(pollNow, 1500); pollNow();
+function openFromHash(){
+  var el = document.getElementById(location.hash.slice(1));
+  if(el && el.tagName === 'DETAILS') el.open = true;
+}
+openFromHash();
+window.addEventListener('hashchange', openFromHash);
 </script>
 </body></html>"""
 
