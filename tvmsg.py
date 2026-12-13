@@ -48,7 +48,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.7.8"
+VERSION = "0.7.9"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -1355,8 +1355,8 @@ ADMIN_HTML = """<!DOCTYPE html>
   </div>
 </header>
 
-<details class="sec" style="--a:#f06595" id="now">
-  <summary><h2>Now showing</h2></summary>
+<section style="--a:#ffb02e" id="send">
+  <h2>Send a message</h2>
   <div id="nowBox" style="background:{{ bg }}">
     <div id="nowIdle">Nothing showing right now.</div>
     <div id="nowText" style="display:none">
@@ -1374,10 +1374,6 @@ ADMIN_HTML = """<!DOCTYPE html>
   refreshed on its own. It mirrors the Pi's own screen: if someone
   switches the TV to another input, this still shows what the Pi
   is presenting on its input.</p>
-</details>
-
-<section style="--a:#ffb02e" id="send">
-  <h2>Send a message</h2>
   <form method="post" action="/admin/test-message">
     <label>Message text</label>
     <input type="text" name="text" placeholder="Test message"
@@ -1406,99 +1402,6 @@ ADMIN_HTML = """<!DOCTYPE html>
   phone, attaching a photo to an ntfy message does the same
   thing.</p>
 </section>
-
-<details class="sec" style="--a:#4da3ff" id="timing">
-  <summary><h2>Message timing</h2></summary>
-  <form method="post" action="/admin/save">
-    <input type="hidden" name="section" value="timing">
-    <label>Display mode</label>
-    <div class="ladder">
-      <input type="radio" name="display_mode" value="repeat" id="dm_rep"
-        {% if cfg.display_mode == 'repeat' %}checked{% endif %}>
-      <label for="dm_rep">Repeat showings - show, return, repeat as
-      set below</label>
-    </div>
-    <div class="ladder">
-      <input type="radio" name="display_mode" value="repeat_if_off"
-        id="dm_off"
-        {% if cfg.display_mode == 'repeat_if_off' %}checked{% endif %}>
-      <label for="dm_off">Repeat only if the TV was off - if it was
-      already on, one showing (she is probably watching)</label>
-    </div>
-    <div class="ladder">
-      <input type="radio" name="display_mode" value="stay" id="dm_stay"
-        {% if cfg.display_mode == 'stay' %}checked{% endif %}>
-      <label for="dm_stay">Show once and stay - stays on screen until
-      she switches back, or the stay timer restores things</label>
-    </div>
-    <div class="row"><label>Time on screen</label>
-      <input type="range" name="hold_minutes" min="0.5" max="15"
-             step="0.5" value="{{ cfg.hold_minutes }}" data-out="oHold">
-      <output id="oHold">{{ cfg.hold_minutes }}</output>
-      <span class="unit">min</span></div>
-    <div class="row"><label>Repeat showings</label>
-      <input type="range" name="repeats" min="0" max="3" step="1"
-             value="{{ cfg.repeats }}" data-out="oRep">
-      <output id="oRep">{{ cfg.repeats }}</output>
-      <span class="unit">extra</span></div>
-    <div class="row"><label>Gap between</label>
-      <input type="range" name="repeat_gap_minutes" min="1" max="30"
-             step="1" value="{{ cfg.repeat_gap_minutes }}"
-             data-out="oGap">
-      <output id="oGap">{{ cfg.repeat_gap_minutes }}</output>
-      <span class="unit">min</span></div>
-    <div class="row"><label>Stay restore after</label>
-      <input type="range" name="stay_minutes" min="5" max="120"
-             step="5" value="{{ cfg.stay_minutes }}" data-out="oStay">
-      <output id="oStay">{{ cfg.stay_minutes }}</output>
-      <span class="unit">min</span></div>
-    <div class="check"><input type="checkbox" name="wake_tv" id="wake_tv"
-      {% if cfg.wake_tv %}checked{% endif %}>
-      <label for="wake_tv">Wake the TV if it is off</label></div>
-    <div class="check"><input type="checkbox" name="return_to_standby"
-      id="rts" {% if cfg.return_to_standby %}checked{% endif %}>
-      <label for="rts">Put the TV back to sleep afterwards (only if the
-      Pi woke it)</label></div>
-    <button type="submit">Save timing</button>
-  </form>
-</details>
-
-<details class="sec" style="--a:#51cf66" id="chime">
-  <summary><h2>Chime</h2></summary>
-  <form method="post" action="/admin/chime">
-    <div class="check"><input type="checkbox" name="chime" id="chimeOn"
-      {% if cfg.chime %}checked{% endif %}>
-      <label for="chimeOn">Chime when a message appears</label></div>
-    {% for key, spec in presets.items() %}
-    <div class="preset">
-      <input type="radio" name="chime_preset" value="{{ key }}"
-             id="cp_{{ key }}"
-             {% if cfg.chime_preset == key %}checked{% endif %}>
-      <label for="cp_{{ key }}">{{ spec[0] }}</label>
-      <button type="submit" name="audition" value="{{ key }}"
-              class="plain">Play on TV</button>
-    </div>
-    {% endfor %}
-    <div class="row"><label>Volume</label>
-      <input type="range" name="chime_volume_pct" min="10" max="100"
-             step="5" value="{{ (cfg.chime_volume * 100)|round|int }}"
-             data-out="oVol">
-      <output id="oVol">{{ (cfg.chime_volume * 100)|round|int }}</output>
-      <span class="unit">%</span></div>
-    <div class="row"><label>Note length</label>
-      <input type="range" name="chime_scale_pct" min="60" max="180"
-             step="10" value="{{ (cfg.chime_scale * 100)|round|int }}"
-             data-out="oLen">
-      <output id="oLen">{{ (cfg.chime_scale * 100)|round|int }}</output>
-      <span class="unit">%</span></div>
-    <button type="submit">Save chime</button>
-  </form>
-  <p class="hint">Play uses the slider values above, so you can try a
-  sound at different loudness and length before saving it. The chime
-  comes out of the TV speakers only while the TV is showing this Pi -
-  use TV Setup's Step 2 (Take screen) first, then Play. Low, long sounds
-  carry best for hearing loss.</p>
-</details>
 
 <details class="sec" style="--a:#b197fc" id="tv">
   <summary><h2>TV Setup (CEC)</h2></summary>
@@ -1656,6 +1559,99 @@ ADMIN_HTML = """<!DOCTYPE html>
   (Update now, or reboot).</p>
   <p class="hint">The word filter applies from the next message
   on - no restart needed.</p>
+</details>
+
+<details class="sec" style="--a:#51cf66" id="chime">
+  <summary><h2>Chime</h2></summary>
+  <form method="post" action="/admin/chime">
+    <div class="check"><input type="checkbox" name="chime" id="chimeOn"
+      {% if cfg.chime %}checked{% endif %}>
+      <label for="chimeOn">Chime when a message appears</label></div>
+    {% for key, spec in presets.items() %}
+    <div class="preset">
+      <input type="radio" name="chime_preset" value="{{ key }}"
+             id="cp_{{ key }}"
+             {% if cfg.chime_preset == key %}checked{% endif %}>
+      <label for="cp_{{ key }}">{{ spec[0] }}</label>
+      <button type="submit" name="audition" value="{{ key }}"
+              class="plain">Play on TV</button>
+    </div>
+    {% endfor %}
+    <div class="row"><label>Volume</label>
+      <input type="range" name="chime_volume_pct" min="10" max="100"
+             step="5" value="{{ (cfg.chime_volume * 100)|round|int }}"
+             data-out="oVol">
+      <output id="oVol">{{ (cfg.chime_volume * 100)|round|int }}</output>
+      <span class="unit">%</span></div>
+    <div class="row"><label>Note length</label>
+      <input type="range" name="chime_scale_pct" min="60" max="180"
+             step="10" value="{{ (cfg.chime_scale * 100)|round|int }}"
+             data-out="oLen">
+      <output id="oLen">{{ (cfg.chime_scale * 100)|round|int }}</output>
+      <span class="unit">%</span></div>
+    <button type="submit">Save chime</button>
+  </form>
+  <p class="hint">Play uses the slider values above, so you can try a
+  sound at different loudness and length before saving it. The chime
+  comes out of the TV speakers only while the TV is showing this Pi -
+  use TV Setup's Step 2 (Take screen) first, then Play. Low, long sounds
+  carry best for hearing loss.</p>
+</details>
+
+<details class="sec" style="--a:#4da3ff" id="timing">
+  <summary><h2>Message timing</h2></summary>
+  <form method="post" action="/admin/save">
+    <input type="hidden" name="section" value="timing">
+    <label>Display mode</label>
+    <div class="ladder">
+      <input type="radio" name="display_mode" value="repeat" id="dm_rep"
+        {% if cfg.display_mode == 'repeat' %}checked{% endif %}>
+      <label for="dm_rep">Repeat showings - show, return, repeat as
+      set below</label>
+    </div>
+    <div class="ladder">
+      <input type="radio" name="display_mode" value="repeat_if_off"
+        id="dm_off"
+        {% if cfg.display_mode == 'repeat_if_off' %}checked{% endif %}>
+      <label for="dm_off">Repeat only if the TV was off - if it was
+      already on, one showing (she is probably watching)</label>
+    </div>
+    <div class="ladder">
+      <input type="radio" name="display_mode" value="stay" id="dm_stay"
+        {% if cfg.display_mode == 'stay' %}checked{% endif %}>
+      <label for="dm_stay">Show once and stay - stays on screen until
+      she switches back, or the stay timer restores things</label>
+    </div>
+    <div class="row"><label>Time on screen</label>
+      <input type="range" name="hold_minutes" min="0.5" max="15"
+             step="0.5" value="{{ cfg.hold_minutes }}" data-out="oHold">
+      <output id="oHold">{{ cfg.hold_minutes }}</output>
+      <span class="unit">min</span></div>
+    <div class="row"><label>Repeat showings</label>
+      <input type="range" name="repeats" min="0" max="3" step="1"
+             value="{{ cfg.repeats }}" data-out="oRep">
+      <output id="oRep">{{ cfg.repeats }}</output>
+      <span class="unit">extra</span></div>
+    <div class="row"><label>Gap between</label>
+      <input type="range" name="repeat_gap_minutes" min="1" max="30"
+             step="1" value="{{ cfg.repeat_gap_minutes }}"
+             data-out="oGap">
+      <output id="oGap">{{ cfg.repeat_gap_minutes }}</output>
+      <span class="unit">min</span></div>
+    <div class="row"><label>Stay restore after</label>
+      <input type="range" name="stay_minutes" min="5" max="120"
+             step="5" value="{{ cfg.stay_minutes }}" data-out="oStay">
+      <output id="oStay">{{ cfg.stay_minutes }}</output>
+      <span class="unit">min</span></div>
+    <div class="check"><input type="checkbox" name="wake_tv" id="wake_tv"
+      {% if cfg.wake_tv %}checked{% endif %}>
+      <label for="wake_tv">Wake the TV if it is off</label></div>
+    <div class="check"><input type="checkbox" name="return_to_standby"
+      id="rts" {% if cfg.return_to_standby %}checked{% endif %}>
+      <label for="rts">Put the TV back to sleep afterwards (only if the
+      Pi woke it)</label></div>
+    <button type="submit">Save timing</button>
+  </form>
 </details>
 
 <details class="sec" style="--a:#e599f7" id="look">
