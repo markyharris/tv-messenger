@@ -48,7 +48,7 @@ from datetime import datetime
 from flask import (Flask, Response, jsonify, redirect, render_template_string,
                    request)
 
-VERSION = "0.7.6"
+VERSION = "0.7.7"
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("TVMSG_CONFIG", os.path.join(BASE, "config.json"))
 DRYRUN = os.environ.get("TVMSG_CEC_DRYRUN") == "1"
@@ -1291,6 +1291,8 @@ ADMIN_HTML = """<!DOCTYPE html>
   section{background:#1e1e1e;border-left:6px solid var(--a,#888);
     border-radius:8px;padding:14px 16px;margin-bottom:16px}
   h2{margin:0 0 10px 0;font-size:1.15em;color:var(--a)}
+  h3{margin:18px 0 4px 0;font-size:1.02em;color:#eee;
+    border-top:1px solid #333;padding-top:12px}
   label{display:block;margin:8px 0 3px 0;color:#ccc;font-size:.95em}
   input[type=text],input[type=number],input[type=file]{width:100%;
     box-sizing:border-box;
@@ -1488,21 +1490,31 @@ ADMIN_HTML = """<!DOCTYPE html>
   <p class="hint">Play uses the slider values above, so you can try a
   sound at different loudness and length before saving it. The chime
   comes out of the TV speakers only while the TV is showing this Pi -
-  use TV Setup &rarr; Take screen first, then Play. Low, long sounds
+  use TV Setup's Step 2 (Take screen) first, then Play. Low, long sounds
   carry best for hearing loss.</p>
 </section>
 
 <section style="--a:#b197fc" id="tv">
   <h2>TV Setup (CEC)</h2>
+  <p class="hint">CEC is how this Pi talks to the TV over the HDMI
+  cable: switch to me, switch back, power on, power off. Every TV
+  model speaks a slightly different dialect, so a new TV is set up
+  in three steps, in this order: <b>1. Scan</b> (find out what is
+  plugged in), <b>2. Take</b> (prove the Pi can grab the screen),
+  <b>3. Return</b> (find the command that hands the TV back). Do
+  them in order - each step uses what the step before it found.</p>
+
+  <h3>Step 1 - Scan: what is plugged into the TV?</h3>
+  <p class="hint">Scan asks the TV to list everything on its HDMI
+  ports. It takes about 15 seconds. Each device shows an address
+  that is really just its HDMI port: 1.0.0.0 is HDMI 1, 2.0.0.0 is
+  HDMI 2, and the TV itself is 0.0.0.0. Find this Pi and the home
+  source (usually the Roku) in the list, then fill in the three
+  boxes below from it and save. Steps 2 and 3 cannot work until
+  these addresses match the ports the cables are actually in.</p>
   <form method="post" action="/admin/cec">
-    <button type="submit" name="action" value="scan">Scan the CEC bus
-    (takes ~15 s)</button>
-    <button type="submit" name="action" value="take"
-            class="plain">Take screen</button>
-    <button type="submit" name="action" value="power_on"
-            class="plain">Power on</button>
-    <button type="submit" name="action" value="standby"
-            class="plain">Standby</button>
+    <button type="submit" name="action" value="scan">Scan the CEC
+    bus</button>
   </form>
   {% if scan %}
   <table>
@@ -1519,23 +1531,63 @@ ADMIN_HTML = """<!DOCTYPE html>
   {% endif %}
   <form method="post" action="/admin/save">
     <input type="hidden" name="section" value="tv">
-    <label>This Pi's address (its HDMI port)</label>
+    <input type="hidden" name="tv_part" value="addresses">
+    <label>This Pi's address - the HDMI port this Pi is plugged
+    into, from the scan (2.0.0.0 if it is in HDMI 2)</label>
     <input type="text" name="pi_phys" value="{{ cfg.pi_phys }}"
            pattern="[0-9]\\.[0-9]\\.[0-9]\\.[0-9]">
-    <label>Home source address (the Roku's HDMI port)</label>
+    <label>Home source address - the HDMI port the Roku (or cable
+    box) is plugged into, from the scan</label>
     <input type="text" name="home_phys" value="{{ cfg.home_phys }}"
            pattern="[0-9]\\.[0-9]\\.[0-9]\\.[0-9]">
-    <label>Home source logical address (from the scan order: TV 0,
-    then playback devices 4, 8, 11...)</label>
+    <label>Home source logical address - the # in the first column
+    of the scan for the home source's row (the TV is 0, players are
+    usually 4, 8 or 11)</label>
     <input type="number" name="home_logical" min="0" max="15"
            value="{{ cfg.home_logical }}">
-    <div class="check"><input type="checkbox" name="wake_home_on_return"
-      id="whor" {% if cfg.wake_home_on_return %}checked{% endif %}>
-      <label for="whor">Poke the home source awake before returning
-      (a sleeping source can refuse the switch back)</label></div>
-    <label>Return-home method - try them top to bottom at a new TV:
-    Take screen first, then Test, and save the one that sends the TV
-    back to the Roku</label>
+    <button type="submit">Save addresses</button>
+  </form>
+
+  <h3>Step 2 - Take: can the Pi grab the screen?</h3>
+  <p class="hint">Press Take screen and watch the TV: it should
+  switch to this Pi and show the clock. That one switch is the
+  whole product - every message starts with it. If the TV does not
+  switch, the usual causes are the TV's own CEC setting being off
+  (Samsung calls it Anynet+, LG calls it Simplink - turn it on in
+  the TV's settings) or a Step 1 address that does not match the
+  port the cable is in. Power on and Standby are here too: they
+  prove the Pi can wake the TV and put it back to sleep, which it
+  does around messages.</p>
+  <form method="post" action="/admin/cec">
+    <button type="submit" name="action" value="take">Take
+    screen</button>
+    <button type="submit" name="action" value="power_on"
+            class="plain">Power on</button>
+    <button type="submit" name="action" value="standby"
+            class="plain">Standby</button>
+  </form>
+
+  <h3>Step 3 - Return: find the way back home</h3>
+  <p class="hint">After a message, the Pi has to hand the TV back
+  to the home source - and TVs are picky about how they are asked,
+  so there are four commands to try, most likely first. Testing is
+  safe: a test just tries the command once, live, and saves
+  nothing. First Take the screen (Step 2), then press a Test
+  button and watch the TV - did it go back to the Roku? Work down
+  the list until one works. For example, the Samsung this was set
+  up on ignored #1 completely and obeyed #2.</p>
+  <form method="post" action="/admin/cec">
+    {% for key, label in methods %}
+    <button type="submit" name="action" value="return:{{ key }}"
+            class="plain">Test {{ loop.index }}: {{ label }}</button>
+    {% endfor %}
+  </form>
+  <p class="hint">Found the one that works? Save it here - this
+  radio button is what every real message will use from now on.
+  Nothing is final until you save it.</p>
+  <form method="post" action="/admin/save">
+    <input type="hidden" name="section" value="tv">
+    <input type="hidden" name="tv_part" value="return">
     {% for key, label in methods %}
     <div class="ladder">
       <input type="radio" name="return_method" value="{{ key }}"
@@ -1544,15 +1596,12 @@ ADMIN_HTML = """<!DOCTYPE html>
       <label for="rm_{{ key }}">{{ loop.index }}. {{ label }}</label>
     </div>
     {% endfor %}
-    <button type="submit">Save TV setup</button>
-  </form>
-  <form method="post" action="/admin/cec">
-    <p class="hint">Test a return method (acts on the method picked
-    above - save first if you changed it):</p>
-    {% for key, label in methods %}
-    <button type="submit" name="action" value="return:{{ key }}"
-            class="plain">Test: {{ label }}</button>
-    {% endfor %}
+    <div class="check"><input type="checkbox" name="wake_home_on_return"
+      id="whor" {% if cfg.wake_home_on_return %}checked{% endif %}>
+      <label for="whor">Poke the home source awake just before
+      returning. A source that has gone to sleep can refuse the
+      switch back, so leave this on unless it causes trouble.</label></div>
+    <button type="submit">Save return method</button>
   </form>
 </section>
 
@@ -1812,17 +1861,24 @@ def admin_save():
         CFG["wake_tv"] = "wake_tv" in f
         CFG["return_to_standby"] = "return_to_standby" in f
     elif section == "tv":
-        if re.match(r"^[0-9]\.[0-9]\.[0-9]\.[0-9]$",
-                    f.get("pi_phys", "")):
-            CFG["pi_phys"] = f["pi_phys"]
-        if re.match(r"^[0-9]\.[0-9]\.[0-9]\.[0-9]$",
-                    f.get("home_phys", "")):
-            CFG["home_phys"] = f["home_phys"]
-        CFG["home_logical"] = _i(f.get("home_logical"), 0, 15,
-                                 CFG["home_logical"])
-        CFG["wake_home_on_return"] = "wake_home_on_return" in f
-        if f.get("return_method") in RETURN_METHOD_KEYS:
-            CFG["return_method"] = f["return_method"]
+        # The TV section saves in two parts (Step 1 addresses,
+        # Step 3 return) so one part's submit cannot clobber the
+        # other's checkbox; a submit with no tv_part (an old cached
+        # page) still saves everything, as before.
+        part = f.get("tv_part", "")
+        if part in ("", "addresses"):
+            if re.match(r"^[0-9]\.[0-9]\.[0-9]\.[0-9]$",
+                        f.get("pi_phys", "")):
+                CFG["pi_phys"] = f["pi_phys"]
+            if re.match(r"^[0-9]\.[0-9]\.[0-9]\.[0-9]$",
+                        f.get("home_phys", "")):
+                CFG["home_phys"] = f["home_phys"]
+            CFG["home_logical"] = _i(f.get("home_logical"), 0, 15,
+                                     CFG["home_logical"])
+        if part in ("", "return"):
+            CFG["wake_home_on_return"] = "wake_home_on_return" in f
+            if f.get("return_method") in RETURN_METHOD_KEYS:
+                CFG["return_method"] = f["return_method"]
     elif section == "look":
         if f.get("bg_style") in BG_PRESETS:
             CFG["bg_style"] = f["bg_style"]
